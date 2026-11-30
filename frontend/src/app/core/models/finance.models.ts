@@ -9,6 +9,7 @@ export type CardInstallmentStatus = 'pending' | 'paid';
 export type FixedFrequency = 'monthly' | 'annual';
 export type FixedPaymentMode = 'direct' | 'credit_card';
 export type FixedEntryStatus = 'paid' | 'pending' | 'na';
+export type ExpenseGroupStatus = 'open' | 'settled';
 
 export interface BaseEntity {
   id: string;
@@ -157,6 +158,24 @@ export interface FixedEntry extends BaseEntity {
   linkedTransactionId: string | null;
 }
 
+export interface ExpenseGroup extends BaseEntity {
+  name: string;
+  /** YYYY-MM-DD */
+  date: string;
+  status: ExpenseGroupStatus;
+  expectedReimbursementMinorUnits: number | null;
+  notes: string | null;
+}
+
+export interface ReimbursementLink extends BaseEntity {
+  reimbursementTransactionId: string;
+  targetTransactionId: string | null;
+  targetCardInstallmentId: string | null;
+  targetGroupId: string | null;
+  allocatedAmountMinorUnits: number;
+  personName: string | null;
+}
+
 export type SyncEntityType =
   | 'origin'
   | 'category'
@@ -167,7 +186,9 @@ export type SyncEntityType =
   | 'cardInstallment'
   | 'fixedGroup'
   | 'fixedExpense'
-  | 'fixedEntry';
+  | 'fixedEntry'
+  | 'expenseGroup'
+  | 'reimbursementLink';
 
 export interface SyncOutboxItem {
   id?: number;
@@ -192,6 +213,8 @@ export interface BackupPayload {
   fixedGroups?: FixedGroup[];
   fixedExpenses?: FixedExpense[];
   fixedEntries?: FixedEntry[];
+  expenseGroups?: ExpenseGroup[];
+  reimbursementLinks?: ReimbursementLink[];
   preferences: AppPreferences | null;
 }
 

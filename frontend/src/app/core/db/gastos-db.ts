@@ -6,6 +6,7 @@ import {
   type Category,
   type CreditCard,
   type ExchangeRateEntry,
+  type ExpenseGroup,
   type FixedEntry,
   type FixedExpense,
   type FixedGroup,
@@ -13,6 +14,7 @@ import {
   LOCAL_USER_ID,
   type Origin,
   type Reconciliation,
+  type ReimbursementLink,
   type SyncOutboxItem,
   type Transaction,
 } from '../models/finance.models';
@@ -28,6 +30,8 @@ export class GastosLocalDb extends Dexie {
   fixedGroups!: Table<FixedGroup, string>;
   fixedExpenses!: Table<FixedExpense, string>;
   fixedEntries!: Table<FixedEntry, string>;
+  expenseGroups!: Table<ExpenseGroup, string>;
+  reimbursementLinks!: Table<ReimbursementLink, string>;
   exchangeRates!: Table<ExchangeRateEntry, string>;
   preferences!: Table<AppPreferences, string>;
   syncOutbox!: Table<SyncOutboxItem, number>;
@@ -58,6 +62,27 @@ export class GastosLocalDb extends Dexie {
       fixedGroups: 'id, userId, sortOrder, updatedAtUtc',
       fixedExpenses: 'id, userId, groupId, frequency, paymentMode, creditCardId, active, updatedAtUtc',
       fixedEntries: 'id, userId, fixedExpenseId, [year+month], status, linkedTransactionId, updatedAtUtc',
+      exchangeRates: 'rateType, expiresAtUtc',
+      preferences: 'id',
+      syncOutbox: '++id, clientMutationId, entityType, entityId, createdAtUtc',
+    });
+
+    this.version(3).stores({
+      origins: 'id, userId, kind, archived, sortOrder, updatedAtUtc',
+      categories: 'id, userId, defaultFlow, archived, sortOrder, updatedAtUtc',
+      creditCards: 'id, userId, archived, updatedAtUtc',
+      transactions: 'id, userId, date, type, currency, categoryId, originId, groupId, updatedAtUtc',
+      reconciliations: 'id, userId, date, isMonthClose, updatedAtUtc',
+      cardPurchases:
+        'id, userId, creditCardId, categoryId, currency, firstStatementYear, firstStatementMonth, updatedAtUtc',
+      cardInstallments:
+        'id, userId, purchaseId, [statementYear+statementMonth], status, paymentTransactionId, updatedAtUtc',
+      fixedGroups: 'id, userId, sortOrder, updatedAtUtc',
+      fixedExpenses: 'id, userId, groupId, frequency, paymentMode, creditCardId, active, updatedAtUtc',
+      fixedEntries: 'id, userId, fixedExpenseId, [year+month], status, linkedTransactionId, updatedAtUtc',
+      expenseGroups: 'id, userId, date, status, updatedAtUtc',
+      reimbursementLinks:
+        'id, userId, reimbursementTransactionId, targetTransactionId, targetCardInstallmentId, targetGroupId, updatedAtUtc',
       exchangeRates: 'rateType, expiresAtUtc',
       preferences: 'id',
       syncOutbox: '++id, clientMutationId, entityType, entityId, createdAtUtc',

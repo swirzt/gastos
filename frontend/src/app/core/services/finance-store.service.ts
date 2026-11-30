@@ -10,6 +10,8 @@ import {
   type CategoryFlow,
   type CreditCard,
   type CurrencyCode,
+  type ExpenseGroup,
+  type ExpenseGroupStatus,
   firstDayOfNextMonth,
   type FixedEntry,
   type FixedEntryStatus,
@@ -24,6 +26,7 @@ import {
   type OriginKind,
   type Reconciliation,
   type ReconciliationItem,
+  type ReimbursementLink,
   type SyncEntityType,
   type Transaction,
   type TransactionType,
@@ -34,6 +37,7 @@ import {
   computeCardStatement,
   pesifyUsdMinorUnits,
 } from '../utils/phase2-calculations';
+import { computeOwedToMeItems } from '../utils/phase3-calculations';
 import { ExchangeRateService } from './exchange-rate.service';
 
 export interface SaveTransactionInput {
@@ -48,6 +52,7 @@ export interface SaveTransactionInput {
   amountMinorUnits: number;
   destinationCurrency?: CurrencyCode | null;
   destinationAmountMinorUnits?: number | null;
+  groupId?: string | null;
   expectingReimbursement?: boolean;
   notes?: string | null;
 }
@@ -91,6 +96,7 @@ export interface SaveCardPurchaseInput {
   firstStatementYear: number;
   firstStatementMonth: number;
   isReimbursable?: boolean;
+  groupId?: string | null;
   notes?: string | null;
 }
 
@@ -156,6 +162,37 @@ export interface PayDirectFixedInput {
   notes?: string | null;
 }
 
+export interface SaveExpenseGroupInput {
+  id?: string;
+  name: string;
+  date: string;
+  status?: ExpenseGroupStatus;
+  expectedReimbursementMinorUnits?: number | null;
+  notes?: string | null;
+}
+
+export interface CreateReimbursementInput {
+  date: string;
+  description: string;
+  originId: string;
+  currency: CurrencyCode;
+  amountMinorUnits: number;
+  personName?: string | null;
+  targetTransactionId?: string | null;
+  targetCardInstallmentId?: string | null;
+  targetGroupId?: string | null;
+  notes?: string | null;
+}
+
+export interface LinkExistingReimbursementInput {
+  reimbursementTransactionId: string;
+  allocatedAmountMinorUnits: number;
+  personName?: string | null;
+  targetTransactionId?: string | null;
+  targetCardInstallmentId?: string | null;
+  targetGroupId?: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class FinanceStoreService {
   private readonly fx = inject(ExchangeRateService);
@@ -171,6 +208,8 @@ export class FinanceStoreService {
   readonly fixedGroups = signal<FixedGroup[]>([]);
   readonly fixedExpenses = signal<FixedExpense[]>([]);
   readonly fixedEntries = signal<FixedEntry[]>([]);
+  readonly expenseGroups = signal<ExpenseGroup[]>([]);
+  readonly reimbursementLinks = signal<ReimbursementLink[]>([]);
   readonly preferences = signal<AppPreferences>({
     id: 'singleton',
     preferredDollarRate: 'bolsa',
@@ -239,6 +278,35 @@ export class FinanceStoreService {
 
   readonly activeFixedEntries = computed(() =>
     this.fixedEntries().filter((e) => !e.deletedAtUtc),
+  );
+
+  readonly activeExpenseGroups = computed(() =>
+    this.expenseGroups()
+      .filter((g) => !g.deletedAtUtc)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAtUtc.localeCompare(a.createdAtUtc)),
+  );
+
+  readonly openExpenseGroups = computed(() =>
+    this.activeExpenseGroups().filter((g) => g.status === 'open'),
+  );
+
+  readonly expenseGroupsMap = computed(() => new Map(this.expenseGroups().map((g) => [g.id, g])));
+
+  readonly activeReimbursementLinks = computed(() =>
+    this.reimbursementLinks()
+      .filter((l) => !l.deletedAtUtc)
+      .sort((a, b) => b.createdAtUtc.localeCompare(a.createdAtUtc)),
+  );
+
+  readonly owedToMe = computed(() =>
+    computeOwedToMeItems(
+      this.activeTransactions(),
+      this.activeCardPurchases(),
+      this.activeCardInstallments(),
+      this.activeExpenseGroups(),
+      this.activeReimbursementLinks(),
+      this.categoriesMap(),
+    ),
   );
 
   readonly activeTransactions = computed(() =>
@@ -431,6 +499,10 @@ export class FinanceStoreService {
     liveQuery(() => db.fixedGroups.toArray()).subscribe((rows) => this.fixedGroups.set(rows));
     liveQuery(() => db.fixedExpenses.toArray()).subscribe((rows) => this.fixedExpenses.set(rows));
     liveQuery(() => db.fixedEntries.toArray()).subscribe((rows) => this.fixedEntries.set(rows));
+    liveQuery(() => db.expenseGroups.toArray()).subscribe((rows) => this.expenseGroups.set(rows));
+    liveQuery(() => db.reimbursementLinks.toArray()).subscribe((rows) =>
+      this.reimbursementLinks.set(rows),
+    );
     liveQuery(() => db.preferences.get('singleton')).subscribe((p) => {
       if (p) this.preferences.set(p);
     });
@@ -488,7 +560,7 @@ export class FinanceStoreService {
         input.destinationAmountMinorUnits != null
           ? Math.abs(Math.round(input.destinationAmountMinorUnits))
           : null,
-      groupId: existing?.groupId ?? null,
+      groupId: input.groupId !== undefined ? input.groupId : (existing?.groupId ?? null),
       expectingReimbursement: input.expectingReimbursement ?? false,
       notes: input.notes?.trim() || null,
       createdAtUtc: existing?.createdAtUtc ?? now,
@@ -736,7 +808,7 @@ export class FinanceStoreService {
       firstStatementYear: input.firstStatementYear,
       firstStatementMonth: input.firstStatementMonth,
       isReimbursable: input.isReimbursable ?? false,
-      groupId: existing?.groupId ?? null,
+      groupId: input.groupId !== undefined ? input.groupId : (existing?.groupId ?? null),
       notes: input.notes?.trim() || null,
       createdAtUtc: existing?.createdAtUtc ?? now,
       updatedAtUtc: now,
@@ -1198,6 +1270,152 @@ export class FinanceStoreService {
     return { entry, transaction: tx };
   }
 
+  // ---------------------------------------------------------------------------
+  // Fase 3: Grupos / Juntadas y Devoluciones Linkeadas
+  // ---------------------------------------------------------------------------
+
+  async saveExpenseGroup(input: SaveExpenseGroupInput): Promise<ExpenseGroup> {
+    const now = new Date().toISOString();
+    const existing = input.id ? await db.expenseGroups.get(input.id) : undefined;
+    const record: ExpenseGroup = {
+      id: existing?.id ?? generateId(),
+      userId: LOCAL_USER_ID,
+      name: input.name.trim(),
+      date: input.date,
+      status: input.status ?? existing?.status ?? 'open',
+      expectedReimbursementMinorUnits:
+        input.expectedReimbursementMinorUnits != null && input.expectedReimbursementMinorUnits > 0
+          ? Math.round(input.expectedReimbursementMinorUnits)
+          : null,
+      notes: input.notes?.trim() || null,
+      createdAtUtc: existing?.createdAtUtc ?? now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    await db.transaction('rw', [db.expenseGroups, db.syncOutbox], async () => {
+      await db.expenseGroups.put(record);
+      await this.enqueueMutation('expenseGroup', record.id, 'upsert', record);
+    });
+    return record;
+  }
+
+  async toggleExpenseGroupStatus(id: string): Promise<void> {
+    const existing = await db.expenseGroups.get(id);
+    if (!existing) return;
+    const updated: ExpenseGroup = {
+      ...existing,
+      status: existing.status === 'open' ? 'settled' : 'open',
+      updatedAtUtc: new Date().toISOString(),
+    };
+    await db.transaction('rw', [db.expenseGroups, db.syncOutbox], async () => {
+      await db.expenseGroups.put(updated);
+      await this.enqueueMutation('expenseGroup', id, 'upsert', updated);
+    });
+  }
+
+  async deleteExpenseGroup(id: string): Promise<void> {
+    const existing = await db.expenseGroups.get(id);
+    if (!existing) return;
+    const now = new Date().toISOString();
+    const deleted: ExpenseGroup = { ...existing, deletedAtUtc: now, updatedAtUtc: now };
+    await db.transaction('rw', [db.expenseGroups, db.syncOutbox], async () => {
+      await db.expenseGroups.put(deleted);
+      await this.enqueueMutation('expenseGroup', id, 'delete', deleted);
+    });
+  }
+
+  async createReimbursementWithTransaction(
+    input: CreateReimbursementInput,
+  ): Promise<{ transaction: Transaction; link: ReimbursementLink }> {
+    const now = new Date().toISOString();
+    const devCat =
+      this.activeCategories().find((c) => c.name.toLowerCase().includes('devolucion')) ??
+      this.activeCategories().find((c) => c.defaultFlow === 'in') ??
+      null;
+
+    const tx: Transaction = {
+      id: generateId(),
+      userId: LOCAL_USER_ID,
+      date: input.date,
+      type: 'in',
+      description: input.description.trim(),
+      categoryId: devCat?.id ?? null,
+      originId: input.originId,
+      destinationOriginId: null,
+      currency: input.currency,
+      amountMinorUnits: Math.abs(Math.round(input.amountMinorUnits)),
+      destinationCurrency: null,
+      destinationAmountMinorUnits: null,
+      groupId: null,
+      expectingReimbursement: false,
+      notes: input.notes?.trim() || null,
+      createdAtUtc: now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    const link: ReimbursementLink = {
+      id: generateId(),
+      userId: LOCAL_USER_ID,
+      reimbursementTransactionId: tx.id,
+      targetTransactionId: input.targetTransactionId ?? null,
+      targetCardInstallmentId: input.targetCardInstallmentId ?? null,
+      targetGroupId: input.targetGroupId ?? null,
+      allocatedAmountMinorUnits: tx.amountMinorUnits,
+      personName: input.personName?.trim() || null,
+      createdAtUtc: now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    await db.transaction('rw', [db.transactions, db.reimbursementLinks, db.syncOutbox], async () => {
+      await db.transactions.put(tx);
+      await this.enqueueMutation('transaction', tx.id, 'upsert', tx);
+      await db.reimbursementLinks.put(link);
+      await this.enqueueMutation('reimbursementLink', link.id, 'upsert', link);
+    });
+
+    return { transaction: tx, link };
+  }
+
+  async linkExistingReimbursement(
+    input: LinkExistingReimbursementInput,
+  ): Promise<ReimbursementLink> {
+    const now = new Date().toISOString();
+    const link: ReimbursementLink = {
+      id: generateId(),
+      userId: LOCAL_USER_ID,
+      reimbursementTransactionId: input.reimbursementTransactionId,
+      targetTransactionId: input.targetTransactionId ?? null,
+      targetCardInstallmentId: input.targetCardInstallmentId ?? null,
+      targetGroupId: input.targetGroupId ?? null,
+      allocatedAmountMinorUnits: Math.abs(Math.round(input.allocatedAmountMinorUnits)),
+      personName: input.personName?.trim() || null,
+      createdAtUtc: now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    await db.transaction('rw', [db.reimbursementLinks, db.syncOutbox], async () => {
+      await db.reimbursementLinks.put(link);
+      await this.enqueueMutation('reimbursementLink', link.id, 'upsert', link);
+    });
+
+    return link;
+  }
+
+  async deleteReimbursementLink(id: string): Promise<void> {
+    const existing = await db.reimbursementLinks.get(id);
+    if (!existing) return;
+    const now = new Date().toISOString();
+    const deleted: ReimbursementLink = { ...existing, deletedAtUtc: now, updatedAtUtc: now };
+    await db.transaction('rw', [db.reimbursementLinks, db.syncOutbox], async () => {
+      await db.reimbursementLinks.put(deleted);
+      await this.enqueueMutation('reimbursementLink', id, 'delete', deleted);
+    });
+  }
+
   async updatePreferences(partial: Partial<Omit<AppPreferences, 'id'>>): Promise<void> {
     const next: AppPreferences = {
       ...this.preferences(),
@@ -1210,7 +1428,7 @@ export class FinanceStoreService {
 
   async exportBackupJson(): Promise<string> {
     const payload: BackupPayload = {
-      version: 2,
+      version: 3,
       exportedAtUtc: new Date().toISOString(),
       origins: await db.origins.toArray(),
       categories: await db.categories.toArray(),
@@ -1222,6 +1440,8 @@ export class FinanceStoreService {
       fixedGroups: await db.fixedGroups.toArray(),
       fixedExpenses: await db.fixedExpenses.toArray(),
       fixedEntries: await db.fixedEntries.toArray(),
+      expenseGroups: await db.expenseGroups.toArray(),
+      reimbursementLinks: await db.reimbursementLinks.toArray(),
       preferences: (await db.preferences.get('singleton')) ?? null,
     };
     return JSON.stringify(payload, null, 2);
@@ -1229,7 +1449,11 @@ export class FinanceStoreService {
 
   async importBackupJson(rawJson: string): Promise<void> {
     const parsed = JSON.parse(rawJson) as BackupPayload;
-    if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || !Array.isArray(parsed.transactions)) {
+    if (
+      !parsed ||
+      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) ||
+      !Array.isArray(parsed.transactions)
+    ) {
       throw new Error('Formato de backup JSON inválido.');
     }
 
@@ -1246,6 +1470,8 @@ export class FinanceStoreService {
         db.fixedGroups,
         db.fixedExpenses,
         db.fixedEntries,
+        db.expenseGroups,
+        db.reimbursementLinks,
         db.preferences,
       ],
       async () => {
@@ -1289,6 +1515,16 @@ export class FinanceStoreService {
           await db.fixedEntries.clear();
           if (parsed.fixedEntries?.length) {
             await db.fixedEntries.bulkPut(parsed.fixedEntries);
+          }
+        }
+        if (parsed.version >= 3) {
+          await db.expenseGroups.clear();
+          if (parsed.expenseGroups?.length) {
+            await db.expenseGroups.bulkPut(parsed.expenseGroups);
+          }
+          await db.reimbursementLinks.clear();
+          if (parsed.reimbursementLinks?.length) {
+            await db.reimbursementLinks.bulkPut(parsed.reimbursementLinks);
           }
         }
         if (parsed.preferences) {
