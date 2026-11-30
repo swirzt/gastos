@@ -1,0 +1,23 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+
+# Node / Angular
+node_modules/
+dist/
+.angular/
+npm-debug.log*
+
+# Secrets / local env / backups
+.env
+docker/.env
+docker/backups/
+appsettings.Local.json
+
+# OS / Editors
+.DS_Store
+Thumbs.db
