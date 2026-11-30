@@ -1,0 +1,197 @@
+export type OriginKind = 'cash' | 'digital' | 'bank';
+export type CurrencyCode = 'ARS' | 'USD';
+export type CategoryFlow = 'in' | 'out' | 'both';
+export type TransactionType = 'in' | 'out' | 'transfer' | 'exchange';
+export type ExchangeRateType = 'oficial' | 'bolsa' | 'tarjeta' | 'blue' | 'cripto';
+export type ThemeMode = 'light' | 'dark' | 'system';
+
+export interface BaseEntity {
+  id: string;
+  userId: string;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+  deletedAtUtc: string | null;
+}
+
+export interface Origin extends BaseEntity {
+  name: string;
+  kind: OriginKind;
+  supportsArs: boolean;
+  /** USD es siempre digital o bancario; nunca efectivo físico. */
+  supportsUsd: boolean;
+  includeInReconciliation: boolean;
+  color: string;
+  sortOrder: number;
+  archived: boolean;
+}
+
+export interface Category extends BaseEntity {
+  name: string;
+  defaultFlow: CategoryFlow;
+  color: string;
+  icon: string;
+  sortOrder: number;
+  archived: boolean;
+}
+
+export interface CreditCard extends BaseEntity {
+  name: string;
+  color: string;
+  closingDay: number;
+  dueDay: number;
+  supportsArs: boolean;
+  supportsUsd: boolean;
+  archived: boolean;
+}
+
+export interface Transaction extends BaseEntity {
+  /** YYYY-MM-DD */
+  date: string;
+  type: TransactionType;
+  description: string;
+  categoryId: string | null;
+  originId: string;
+  destinationOriginId: string | null;
+  currency: CurrencyCode;
+  /** Monto en centavos (entero) para exactitud financiera. */
+  amountMinorUnits: number;
+  destinationCurrency: CurrencyCode | null;
+  destinationAmountMinorUnits: number | null;
+  groupId: string | null;
+  expectingReimbursement: boolean;
+  notes: string | null;
+}
+
+export interface ReconciliationItem {
+  originId: string;
+  actualAmountMinorUnits: number;
+}
+
+export interface Reconciliation extends BaseEntity {
+  /** YYYY-MM-DD */
+  date: string;
+  expectedDigitalMinorUnits: number;
+  actualDigitalMinorUnits: number;
+  driftMinorUnits: number;
+  isMonthClose: boolean;
+  fciTransactionId: string | null;
+  items: ReconciliationItem[];
+}
+
+export interface ExchangeRateEntry {
+  rateType: ExchangeRateType;
+  label: string;
+  buy: number;
+  sell: number;
+  source: string;
+  fetchedAtUtc: string;
+  expiresAtUtc: string;
+}
+
+export interface AppPreferences {
+  id: 'singleton';
+  preferredDollarRate: ExchangeRateType;
+  manualDollarOverride: number | null;
+  strictWalletMode: boolean;
+  defaultFciOriginId: string | null;
+  updatedAtUtc: string;
+}
+
+export interface SyncOutboxItem {
+  id?: number;
+  clientMutationId: string;
+  entityType: 'origin' | 'category' | 'creditCard' | 'transaction' | 'reconciliation';
+  entityId: string;
+  operation: 'upsert' | 'delete';
+  payloadJson: string;
+  createdAtUtc: string;
+}
+
+export interface BackupPayload {
+  version: number;
+  exportedAtUtc: string;
+  origins: Origin[];
+  categories: Category[];
+  creditCards: CreditCard[];
+  transactions: Transaction[];
+  reconciliations: Reconciliation[];
+  preferences: AppPreferences | null;
+}
+
+export const LOCAL_USER_ID = '00000000-0000-0000-0000-000000000001';
+
+export const PASTEL_SWATCHES = [
+  '#4357A6', // Índigo sobrio
+  '#256D49', // Verde salvia oscuro
+  '#175D57', // Teal sobrio
+  '#23437D', // Azul pizarra
+  '#54418C', // Lavanda profunda
+  '#9E4735', // Terracota
+  '#9A5E18', // Ámbar tostado
+  '#B84242', // Coral apagado
+  '#6B5B7B', // Ciruela suave
+  '#4E6E75', // Petróleo suave
+];
+
+export function toMinorUnits(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 100);
+}
+
+export function fromMinorUnits(minorUnits: number): number {
+  return minorUnits / 100;
+}
+
+export function formatMoney(
+  minorUnits: number,
+  currency: CurrencyCode = 'ARS',
+  showSign = false,
+): string {
+  const abs = Math.abs(minorUnits) / 100;
+  const formatted = new Intl.NumberFormat('es-AR', {
+    minimumFractionDigits: abs % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(abs);
+
+  const prefix = currency === 'USD' ? 'US$ ' : '$ ';
+  if (minorUnits < 0) return `-${prefix}${formatted}`;
+  if (showSign && minorUnits > 0) return `+${prefix}${formatted}`;
+  return `${prefix}${formatted}`;
+}
+
+export function todayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function firstDayOfNextMonth(isoDate: string): string {
+  const [yStr, mStr] = isoDate.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr); // 1..12
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  return `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`;
+}
+
+export function formatMonthLabel(year: number, month1To12: number): string {
+  const d = new Date(year, month1To12 - 1, 1);
+  const label = new Intl.DateTimeFormat('es-AR', {
+    month: 'long',
+    year: 'numeric',
+  }).format(d);
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+export function generateId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}

@@ -1,0 +1,155 @@
+@import "@angular/material/prebuilt-themes/azure-blue.css";
+@import "tailwindcss";
+
+:root {
+  --m3-bg: #F6F7FA;
+  --m3-surface: #FFFFFF;
+  --m3-surface-low: #EFF2F7;
+  --m3-surface-high: #E5EBF5;
+  --m3-on-surface: #1E2430;
+  --m3-on-surface-var: #5B6475;
+  --m3-outline: #DCE2EC;
+
+  /* Tarjetas pastel de saldos */
+  --m3-cash-bg: #E4F2E9;
+  --m3-cash-fg: #1C5C3A;
+  --m3-cash-sub: #3A7A58;
+
+  --m3-digital-bg: #E6EEFC;
+  --m3-digital-fg: #23437D;
+  --m3-digital-sub: #4465A3;
+
+  --m3-usd-bg: #E1F2F1;
+  --m3-usd-fg: #175D57;
+  --m3-usd-sub: #3A7D77;
+
+  /* Acentos sobrios (sin neones ni amarillo patito) */
+  --m3-primary: #4357A6;
+  --m3-primary-fg: #FFFFFF;
+  --m3-primary-container: #DEE4FA;
+  --m3-on-primary-container: #223270;
+
+  --m3-positive-bg: #E3F3EA;
+  --m3-positive-fg: #256D49;
+
+  --m3-negative-bg: #F9E6E6;
+  --m3-negative-fg: #B84242;
+
+  --m3-amber-bg: #FBF0DF;
+  --m3-amber-fg: #9A5E18;
+
+  --m3-lavender-bg: #EFEAFA;
+  --m3-lavender-fg: #54418C;
+
+  --m3-terracotta-bg: #F7E8E4;
+  --m3-terracotta-fg: #9E4735;
+
+  --mat-sys-primary: #4357A6;
+  --mat-sys-surface: #FFFFFF;
+  --mat-sys-on-surface: #1E2430;
+}
+
+.dark {
+  --m3-bg: #141821;
+  --m3-surface: #1C2230;
+  --m3-surface-low: #232A3B;
+  --m3-surface-high: #2B3449;
+  --m3-on-surface: #E9EEF7;
+  --m3-on-surface-var: #9AA5BA;
+  --m3-outline: #2F394E;
+
+  --m3-cash-bg: #1D3329;
+  --m3-cash-fg: #A8DFBE;
+  --m3-cash-sub: #7DBE98;
+
+  --m3-digital-bg: #1E2C47;
+  --m3-digital-fg: #B3CCF8;
+  --m3-digital-sub: #84A6E4;
+
+  --m3-usd-bg: #193332;
+  --m3-usd-fg: #A3DDD8;
+  --m3-usd-sub: #74BBB5;
+
+  --m3-primary: #7E95EA;
+  --m3-primary-fg: #121C42;
+  --m3-primary-container: #2B3969;
+  --m3-on-primary-container: #CFD9FA;
+
+  --m3-positive-bg: #1C3529;
+  --m3-positive-fg: #8DD5AC;
+
+  --m3-negative-bg: #3C2224;
+  --m3-negative-fg: #E99696;
+
+  --m3-amber-bg: #392D1D;
+  --m3-amber-fg: #E5BA7D;
+
+  --m3-lavender-bg: #2C2642;
+  --m3-lavender-fg: #C3B3F0;
+
+  --m3-terracotta-bg: #3B2622;
+  --m3-terracotta-fg: #E5A090;
+
+  --mat-sys-primary: #7E95EA;
+  --mat-sys-surface: #1C2230;
+  --mat-sys-on-surface: #E9EEF7;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--m3-bg);
+  color: var(--m3-on-surface);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Material 3 Surface Cards */
+.m3-card {
+  background: var(--m3-surface);
+  border-radius: 22px;
+  border: 1px solid var(--m3-outline);
+}
+
+.m3-card-flat {
+  background: var(--m3-surface);
+  border-radius: 22px;
+}
+
+.m3-pill {
+  border-radius: 9999px;
+}
+
+/* Rounded Material Bottom Sheet & Dialog overrides */
+.gastos-bottom-sheet .mat-bottom-sheet-container {
+  background: var(--m3-surface) !important;
+  color: var(--m3-on-surface) !important;
+  border-radius: 28px 28px 0 0 !important;
+  padding: 0 !important;
+  max-width: 540px;
+  margin: 0 auto;
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+
+.gastos-dialog .mat-mdc-dialog-surface {
+  background: var(--m3-surface) !important;
+  color: var(--m3-on-surface) !important;
+  border-radius: 28px !important;
+  padding: 0 !important;
+}
+
+.mat-mdc-snack-bar-container .mdc-snackbar__surface {
+  border-radius: 16px !important;
+}
