@@ -36,9 +36,11 @@ Hosteada en servidor propio (Docker + Nginx reverse proxy), con funcionamiento 1
   - Módulo **Tarjetas y Cuotas**: compras en 1 pago o N cuotas (`ARS`/`USD`, por total o valor de cuota, flag reembolsable), resúmenes mensuales integrados con fijos en tarjeta, **proyección futura** (6–24 meses con cotización USD API 1h y simulador por mes) y acción atómica **Pagar Resumen** (con impuestos/sellos y pago en USD o pesificado).
   - Descuento automático de resúmenes pendientes (`ARS` y `USD`) en el **Disponible Real** del Inicio.
   - Módulo **Fijos Mensuales y Anuales**: checklist mensual móvil, **grilla anual de 12 meses** con subtotales por grupo, gastos anuales, **variación % mensual / inflación acumulada**, pago directo con creación automática de movimiento y fijos con débito automático en tarjeta.
-- [ ] **Fase 3 — Juntadas, Devoluciones Linkeadas y Estadísticas *(Siguiente)***
-  - Agrupación de gastos compartidos, vinculación diferida gasto/cuota ↔ devolución, lista *"Me deben"* y estadísticas **Bruto vs. Neto** + evolución histórica e inflación de fijos.
-- [ ] **Fase 4 — Sincronización con Server Local y Migración de Excels**
+- [x] **Fase 3 — Juntadas, Devoluciones Linkeadas y Estadísticas *(Completada)***
+  - Esquema local `Dexie v3` + backup JSON v3 (retrocompatible con v1 y v2) para `ExpenseGroup` y `ReimbursementLink`.
+  - Módulo **Juntadas y Devoluciones (`/juntadas`)**: agrupación de gastos compartidos (diarios y en tarjeta), vinculación diferida de devoluciones (nuevas o ya cargadas) a gastos, cuotas TC o grupos, lista unificada **"Me deben"** y prorrateo automático por categoría.
+  - Módulo **Estadísticas (`/estadisticas`)**: switch **Bruto vs. Neto (Consumo Real)** con donut + barras por categoría con drill-down, tasa de ahorro %, evolución histórica (6m/12m) y evolución de liquidez (`Efectivo`, `Digital`, `USD`).
+- [ ] **Fase 4 — Sincronización con Server Local y Migración de Excels *(Siguiente)***
   - Motor completo de sync bidireccional (`push`/`pull`) contra `.NET 10 + PostgreSQL`, autenticación en el cliente e importadores asistidos de `Registro Gastos Mensuales.xlsx` y `Deudas Tarjeta.xlsx`.
 - [ ] **Fase 5 — Multi-usuario y Privacidad Avanzada**
   - Gestión de múltiples usuarios y estrategia de privacidad/cifrado de datos para compartir la instancia.

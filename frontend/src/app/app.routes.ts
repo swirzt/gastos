@@ -36,6 +36,16 @@ export const routes: Routes = [
           import('./features/fixed/fixed.component').then((m) => m.FixedComponent),
       },
       {
+        path: 'juntadas',
+        loadComponent: () =>
+          import('./features/groups/groups.component').then((m) => m.GroupsComponent),
+      },
+      {
+        path: 'estadisticas',
+        loadComponent: () =>
+          import('./features/stats/stats.component').then((m) => m.StatsComponent),
+      },
+      {
         path: 'configuracion',
         loadComponent: () =>
           import('./features/settings/settings.component').then((m) => m.SettingsComponent),
