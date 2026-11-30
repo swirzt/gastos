@@ -1,0 +1,67 @@
+# Compose de producción (self-hosted detrás de Nginx reverse proxy)
+# Consume imágenes preconstruidas en GHCR (sin compilar en el servidor ni self-hosted runners).
+# Uso: ./deploy.sh [tag]   (ej: ./deploy.sh v0.1.0)
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: gastos-db
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Definir POSTGRES_DB en docker/.env}
+      POSTGRES_USER: ${POSTGRES_USER:?Definir POSTGRES_USER en docker/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD en docker/.env}
+    volumes:
+      - gastos_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gastos-net
+
+  api:
+    image: ghcr.io/${GHCR_OWNER:-swirzt}/gastos-api:${APP_VERSION:-latest}
+    container_name: gastos-api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      Jwt__Key: ${JWT_KEY:?Definir JWT_KEY (32+ caracteres) en docker/.env}
+      Jwt__Issuer: ${JWT_ISSUER:-gastos-api}
+      Jwt__Audience: ${JWT_AUDIENCE:-gastos-web}
+      Cors__AllowedOrigins__0: ${APP_ORIGIN:-https://gastos.example.com}
+    networks:
+      - gastos-net
+
+  web:
+    image: ghcr.io/${GHCR_OWNER:-swirzt}/gastos-web:${APP_VERSION:-latest}
+    container_name: gastos-web
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${APP_PORT:-8085}:8080"
+    volumes:
+      - ./nginx.app.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - gastos-net
+
+volumes:
+  gastos_pg_data:
+
+networks:
+  gastos-net:
+    driver: bridge

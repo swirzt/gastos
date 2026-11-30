@@ -1,0 +1,65 @@
+# Compose de desarrollo local (construye las imágenes desde el código fuente)
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: gastos-db
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gastos}
+      POSTGRES_USER: ${POSTGRES_USER:-gastos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gastos_dev_password}
+    volumes:
+      - gastos_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gastos} -d ${POSTGRES_DB:-gastos}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gastos-net
+
+  api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: gastos-api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=${POSTGRES_DB:-gastos};Username=${POSTGRES_USER:-gastos};Password=${POSTGRES_PASSWORD:-gastos_dev_password}
+      Jwt__Key: ${JWT_KEY:-DEV_ONLY_CHANGE_IN_PRODUCTION_MIN_32_CHARS_KEY!}
+      Jwt__Issuer: gastos-api
+      Jwt__Audience: gastos-web
+    networks:
+      - gastos-net
+
+  web:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: gastos-web
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${APP_PORT:-8085}:8080"
+    volumes:
+      - ./nginx.app.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - gastos-net
+
+volumes:
+  gastos_pg_data:
+
+networks:
+  gastos-net:
+    driver: bridge
