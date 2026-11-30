@@ -2,15 +2,14 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { RouterLink } from '@angular/router';
-import * as XLSX from 'xlsx';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import {
   analyzeExcelWorkbook,
   type CardColorHint,
   type ExcelWorkbookAnalysis,
   type ParsedExcelCardPurchase,
-  type RawSheetData,
 } from '../../core/utils/excel-import';
+import { readXlsxBuffer } from '../../core/utils/xlsx-reader';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 import { MoneyDisplayComponent } from '../../shared/components/money-display.component';
 
@@ -595,18 +594,7 @@ export class ImportComponent {
 
     try {
       const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array', raw: true, cellStyles: true });
-      const rawSheets: RawSheetData[] = workbook.SheetNames.map((name) => {
-        const ws = workbook.Sheets[name];
-        const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, {
-          header: 1,
-          raw: true,
-          defval: null,
-        });
-        const cellColors = this.extractSheetColors(ws, rows);
-        return { name, rows, cellColors };
-      });
-
+      const rawSheets = readXlsxBuffer(buffer);
       const analyzed = analyzeExcelWorkbook(rawSheets);
       if (analyzed.kind === 'unknown') {
         this.parseError.set(
@@ -711,25 +699,5 @@ export class ImportComponent {
       else map[c.hex] = bbvaCard?.id ?? fallback;
     }
     this.colorToCardId.set(map);
-  }
-
-  private extractSheetColors(ws: XLSX.WorkSheet, rows: unknown[][]): (string | null)[][] {
-    const ref = ws['!ref'];
-    if (!ref) return [];
-    const range = XLSX.utils.decode_range(ref);
-    const colors: (string | null)[][] = [];
-    const maxR = Math.min(rows.length, range.e.r + 1);
-    const maxC = Math.min(60, range.e.c + 1);
-
-    for (let r = 0; r < maxR; r++) {
-      const rowColors: (string | null)[] = [];
-      for (let c = 0; c < maxC; c++) {
-        const addr = XLSX.utils.encode_cell({ r, c });
-        const cell = ws[addr] as { s?: { fgColor?: { rgb?: string }; bgColor?: { rgb?: string } } } | undefined;
-        rowColors.push(cell?.s?.fgColor?.rgb ?? cell?.s?.bgColor?.rgb ?? null);
-      }
-      colors.push(rowColors);
-    }
-    return colors;
   }
 }
