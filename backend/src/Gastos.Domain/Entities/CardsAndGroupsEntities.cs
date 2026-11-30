@@ -59,6 +59,7 @@ public class CardPurchase : AuditableEntity
     public bool IsReimbursable { get; set; }
     public Guid? GroupId { get; set; }
     public ExpenseGroup? Group { get; set; }
+    public string? Notes { get; set; }
 
     public ICollection<CardInstallment> Installments { get; set; } = [];
 }

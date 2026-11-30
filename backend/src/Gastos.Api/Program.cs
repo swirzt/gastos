@@ -58,6 +58,7 @@ builder.Services.AddHttpClient<IExchangeRateService, DolarApiExchangeRateService
 {
     client.Timeout = TimeSpan.FromSeconds(10);
 });
+builder.Services.AddScoped<ISyncService, SyncService>();
 
 builder.Services.AddCors(options =>
 {
@@ -79,6 +80,21 @@ builder.Services
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+
+// Asegura esquema inicial en PostgreSQL al arrancar (desactivable con Database:AutoEnsureCreated=false)
+if (builder.Configuration.GetValue("Database:AutoEnsureCreated", true))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<GastosDbContext>();
+    try
+    {
+        await db.Database.EnsureCreatedAsync();
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "No se pudo verificar/crear la base de datos al iniciar.");
+    }
+}
 
 if (app.Environment.IsDevelopment())
 {
