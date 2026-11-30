@@ -1,5 +1,5 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
-import { db } from '../db/gastos-db';
+import { db, deduplicateLocalCatalogs } from '../db/gastos-db';
 import {
   type BaseEntity,
   type CardInstallment,
@@ -262,7 +262,8 @@ export class SyncService {
         method: 'GET',
       });
 
-      const mergedCount = await this.mergePullResponse(pullRes);
+      const mergedCount = await this.mergePullResponse(pullRes, fullPull);
+      await deduplicateLocalCatalogs(true);
 
       this.saveSession({
         ...this.session(),
@@ -284,13 +285,31 @@ export class SyncService {
     }
   }
 
-  private async mergePullResponse(pull: SyncPullResponse): Promise<number> {
+  private async mergePullResponse(pull: SyncPullResponse, replaceLocal = false): Promise<number> {
     let merged = 0;
 
+    const serverHasData =
+      pull.origins.length > 0 ||
+      pull.categories.length > 0 ||
+      pull.transactions.length > 0;
+
     const mergeTable = async <T extends BaseEntity>(
-      table: { get: (id: string) => Promise<T | undefined>; put: (row: T) => Promise<unknown> },
+      table: {
+        clear: () => Promise<void>;
+        get: (id: string) => Promise<T | undefined>;
+        put: (row: T) => Promise<unknown>;
+        bulkPut: (rows: T[]) => Promise<unknown>;
+      },
       incoming: T[] | undefined,
     ) => {
+      if (replaceLocal && serverHasData) {
+        await table.clear();
+        if (incoming?.length) {
+          await table.bulkPut(incoming);
+          merged += incoming.length;
+        }
+        return;
+      }
       if (!incoming?.length) return;
       for (const row of incoming) {
         const local = await table.get(row.id);

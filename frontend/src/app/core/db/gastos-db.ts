@@ -15,9 +15,11 @@ import {
   type Origin,
   type Reconciliation,
   type ReimbursementLink,
+  type SyncEntityType,
   type SyncOutboxItem,
   type Transaction,
 } from '../models/finance.models';
+import { buildCatalogDedupPlan, countCatalogReferences } from '../utils/catalog-dedup';
 
 export class GastosLocalDb extends Dexie {
   origins!: Table<Origin, string>;
@@ -146,6 +148,7 @@ export async function ensureSeeded(): Promise<void> {
       });
     }
     await ensureDefaultFixedGroups();
+    await deduplicateLocalCatalogs();
     return;
   }
 
@@ -210,4 +213,194 @@ export async function ensureSeeded(): Promise<void> {
     },
   );
   await ensureDefaultFixedGroups();
+}
+
+/**
+ * Deduplica automáticamente catálogos (Orígenes/Billeteras, Categorías, Tarjetas y Grupos de Fijos)
+ * que se hayan duplicado al sincronizar dos dispositivos con seeds locales distintos.
+ * Re-apunta cualquier foreign key al registro canónico y limpia los duplicados.
+ */
+export async function deduplicateLocalCatalogs(enqueueRemoteDeletes = true): Promise<number> {
+  const [origins, categories, creditCards, fixedGroups, transactions, reconciliations, cardPurchases, fixedExpenses, prefs] =
+    await Promise.all([
+      db.origins.toArray(),
+      db.categories.toArray(),
+      db.creditCards.toArray(),
+      db.fixedGroups.toArray(),
+      db.transactions.toArray(),
+      db.reconciliations.toArray(),
+      db.cardPurchases.toArray(),
+      db.fixedExpenses.toArray(),
+      db.preferences.get('singleton'),
+    ]);
+
+  const refs = countCatalogReferences({
+    transactions,
+    reconciliations,
+    cardPurchases,
+    fixedExpenses,
+  });
+
+  const originPlan = buildCatalogDedupPlan(origins, refs.originRefs);
+  const categoryPlan = buildCatalogDedupPlan(categories, refs.categoryRefs);
+  const cardPlan = buildCatalogDedupPlan(creditCards, refs.cardRefs);
+  const fixedGroupPlan = buildCatalogDedupPlan(fixedGroups, refs.fixedGroupRefs);
+
+  const totalDuplicates =
+    originPlan.duplicates.length +
+    categoryPlan.duplicates.length +
+    cardPlan.duplicates.length +
+    fixedGroupPlan.duplicates.length;
+
+  if (totalDuplicates === 0) return 0;
+
+  const now = new Date().toISOString();
+  const outboxToAdd: SyncOutboxItem[] = [];
+  const queue = (entityType: SyncEntityType, entityId: string, operation: 'upsert' | 'delete', payload: unknown) => {
+    if (!enqueueRemoteDeletes) return;
+    outboxToAdd.push({
+      clientMutationId: generateId(),
+      entityType,
+      entityId,
+      operation,
+      payloadJson: JSON.stringify(payload),
+      createdAtUtc: now,
+    });
+  };
+
+  await db.transaction(
+    'rw',
+    [
+      db.origins,
+      db.categories,
+      db.creditCards,
+      db.fixedGroups,
+      db.transactions,
+      db.reconciliations,
+      db.cardPurchases,
+      db.fixedExpenses,
+      db.preferences,
+      db.syncOutbox,
+    ],
+    async () => {
+      // 1. Re-apuntar transacciones
+      for (const tx of transactions) {
+        if (tx.deletedAtUtc) continue;
+        const nextOrigin = originPlan.remap.get(tx.originId) ?? tx.originId;
+        const nextDest = tx.destinationOriginId
+          ? (originPlan.remap.get(tx.destinationOriginId) ?? tx.destinationOriginId)
+          : null;
+        const nextCat = tx.categoryId
+          ? (categoryPlan.remap.get(tx.categoryId) ?? tx.categoryId)
+          : null;
+        if (nextOrigin !== tx.originId || nextDest !== tx.destinationOriginId || nextCat !== tx.categoryId) {
+          const updated = { ...tx, originId: nextOrigin, destinationOriginId: nextDest, categoryId: nextCat, updatedAtUtc: now };
+          await db.transactions.put(updated);
+          queue('transaction', updated.id, 'upsert', updated);
+        }
+      }
+
+      // 2. Re-apuntar items de arqueo
+      if (originPlan.remap.size > 0) {
+        for (const rec of reconciliations) {
+          if (rec.deletedAtUtc || !rec.items?.length) continue;
+          let changed = false;
+          const mergedItems = new Map<string, number>();
+          for (const item of rec.items) {
+            const mappedId = originPlan.remap.get(item.originId) ?? item.originId;
+            if (mappedId !== item.originId) changed = true;
+            mergedItems.set(mappedId, (mergedItems.get(mappedId) ?? 0) + item.actualAmountMinorUnits);
+          }
+          if (changed) {
+            const updated = {
+              ...rec,
+              items: [...mergedItems.entries()].map(([originId, actualAmountMinorUnits]) => ({
+                originId,
+                actualAmountMinorUnits,
+              })),
+              updatedAtUtc: now,
+            };
+            await db.reconciliations.put(updated);
+            queue('reconciliation', updated.id, 'upsert', updated);
+          }
+        }
+      }
+
+      // 3. Re-apuntar compras en tarjeta
+      for (const p of cardPurchases) {
+        if (p.deletedAtUtc) continue;
+        const nextCard = cardPlan.remap.get(p.creditCardId) ?? p.creditCardId;
+        const nextCat = p.categoryId ? (categoryPlan.remap.get(p.categoryId) ?? p.categoryId) : null;
+        if (nextCard !== p.creditCardId || nextCat !== p.categoryId) {
+          const updated = { ...p, creditCardId: nextCard, categoryId: nextCat, updatedAtUtc: now };
+          await db.cardPurchases.put(updated);
+          queue('cardPurchase', updated.id, 'upsert', updated);
+        }
+      }
+
+      // 4. Re-apuntar gastos fijos
+      for (const f of fixedExpenses) {
+        if (f.deletedAtUtc) continue;
+        const nextGrp = f.groupId ? (fixedGroupPlan.remap.get(f.groupId) ?? f.groupId) : null;
+        const nextCat = f.defaultCategoryId ? (categoryPlan.remap.get(f.defaultCategoryId) ?? f.defaultCategoryId) : null;
+        const nextOrig = f.defaultOriginId ? (originPlan.remap.get(f.defaultOriginId) ?? f.defaultOriginId) : null;
+        const nextCard = f.creditCardId ? (cardPlan.remap.get(f.creditCardId) ?? f.creditCardId) : null;
+        if (
+          nextGrp !== f.groupId ||
+          nextCat !== f.defaultCategoryId ||
+          nextOrig !== f.defaultOriginId ||
+          nextCard !== f.creditCardId
+        ) {
+          const updated = {
+            ...f,
+            groupId: nextGrp,
+            defaultCategoryId: nextCat,
+            defaultOriginId: nextOrig,
+            creditCardId: nextCard,
+            updatedAtUtc: now,
+          };
+          await db.fixedExpenses.put(updated);
+          queue('fixedExpense', updated.id, 'upsert', updated);
+        }
+      }
+
+      // 5. Re-apuntar defaultFciOriginId en preferencias
+      if (prefs?.defaultFciOriginId && originPlan.remap.has(prefs.defaultFciOriginId)) {
+        await db.preferences.put({
+          ...prefs,
+          defaultFciOriginId: originPlan.remap.get(prefs.defaultFciOriginId) ?? null,
+          updatedAtUtc: now,
+        });
+      }
+
+      // 6. Eliminar o soft-delete los duplicados
+      const cleanDuplicates = async <T extends { id: string; userId: string }>(
+        table: Table<T, string>,
+        entityType: SyncEntityType,
+        dups: T[],
+      ) => {
+        for (const d of dups) {
+          if (d.userId === LOCAL_USER_ID) {
+            // Seed local sin sincronizar: borrar directo sin ensuciar el servidor
+            await table.delete(d.id);
+          } else {
+            const deleted = { ...d, deletedAtUtc: now, updatedAtUtc: now };
+            await table.put(deleted);
+            queue(entityType, d.id, 'delete', deleted);
+          }
+        }
+      };
+
+      await cleanDuplicates(db.origins, 'origin', originPlan.duplicates);
+      await cleanDuplicates(db.categories, 'category', categoryPlan.duplicates);
+      await cleanDuplicates(db.creditCards, 'creditCard', cardPlan.duplicates);
+      await cleanDuplicates(db.fixedGroups, 'fixedGroup', fixedGroupPlan.duplicates);
+
+      if (outboxToAdd.length > 0) {
+        await db.syncOutbox.bulkAdd(outboxToAdd);
+      }
+    },
+  );
+
+  return totalDuplicates;
 }
