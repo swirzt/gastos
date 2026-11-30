@@ -40,9 +40,11 @@ Hosteada en servidor propio (Docker + Nginx reverse proxy), con funcionamiento 1
   - Esquema local `Dexie v3` + backup JSON v3 (retrocompatible con v1 y v2) para `ExpenseGroup` y `ReimbursementLink`.
   - Módulo **Juntadas y Devoluciones (`/juntadas`)**: agrupación de gastos compartidos (diarios y en tarjeta), vinculación diferida de devoluciones (nuevas o ya cargadas) a gastos, cuotas TC o grupos, lista unificada **"Me deben"** y prorrateo automático por categoría.
   - Módulo **Estadísticas (`/estadisticas`)**: switch **Bruto vs. Neto (Consumo Real)** con donut + barras por categoría con drill-down, tasa de ahorro %, evolución histórica (6m/12m) y evolución de liquidez (`Efectivo`, `Digital`, `USD`).
-- [ ] **Fase 4 — Sincronización con Server Local y Migración de Excels *(Siguiente)***
-  - Motor completo de sync bidireccional (`push`/`pull`) contra `.NET 10 + PostgreSQL`, autenticación en el cliente e importadores asistidos de `Registro Gastos Mensuales.xlsx` y `Deudas Tarjeta.xlsx`.
-- [ ] **Fase 5 — Multi-usuario y Privacidad Avanzada**
+- [x] **Fase 4 — Sincronización con Server Local y Migración de Excels *(Completada)***
+  - Motor de sincronización bidireccional incremental (`POST /api/sync/push` con idempotencia por `ClientMutationId`, orden topológico FK y LWW por `UpdatedAtUtc`, + `GET /api/sync/pull` con borrados lógicos) en `.NET 10 + PostgreSQL`.
+  - Cliente de autenticación JWT + auto-sync en Angular (`SyncService`), indicador vivo de estado en el Shell, backup JSON v3 y exportación **CSV** compatible con Excel.
+  - **Importador asistido de Excels (`/importar`)** 100% local en el navegador con previsualización y validación de totales para `Registro Gastos Mensuales.xlsx` (ARS + USD + Fijos Mensuales, omitiendo arrastres `Restante...` de meses posteriores) y `Deudas Tarjeta.xlsx` (ARS + USD).
+- [ ] **Fase 5 — Multi-usuario y Privacidad Avanzada *(Siguiente)***
   - Gestión de múltiples usuarios y estrategia de privacidad/cifrado de datos para compartir la instancia.
 
 ---

@@ -51,6 +51,11 @@ export const routes: Routes = [
           import('./features/settings/settings.component').then((m) => m.SettingsComponent),
       },
       {
+        path: 'importar',
+        loadComponent: () =>
+          import('./features/import/import.component').then((m) => m.ImportComponent),
+      },
+      {
         path: 'mas',
         loadComponent: () =>
           import('./features/more/more.component').then((m) => m.MoreComponent),

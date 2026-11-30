@@ -24,6 +24,7 @@ import {
   LOCAL_USER_ID,
   type Origin,
   type OriginKind,
+  PASTEL_SWATCHES,
   type Reconciliation,
   type ReconciliationItem,
   type ReimbursementLink,
@@ -31,6 +32,11 @@ import {
   type Transaction,
   type TransactionType,
 } from '../models/finance.models';
+import {
+  type ParsedExcelCardPurchase,
+  type ParsedExcelFixedRow,
+  type ParsedExcelTransaction,
+} from '../utils/excel-import';
 import {
   addMonths,
   buildInstallmentAmounts,
@@ -1532,6 +1538,291 @@ export class FinanceStoreService {
         }
       },
     );
+  }
+
+  async importExcelData(params: {
+    transactions: ParsedExcelTransaction[];
+    fixedRows: ParsedExcelFixedRow[];
+    cardPurchases: ParsedExcelCardPurchase[];
+    targetCardId: string;
+    markPastInstallmentsPaid: boolean;
+  }): Promise<{
+    importedTransactions: number;
+    importedFixedExpenses: number;
+    importedFixedEntries: number;
+    importedCardPurchases: number;
+    createdCategories: number;
+    createdOrigins: number;
+  }> {
+    const now = new Date().toISOString();
+    const today = new Date();
+    const currYear = today.getFullYear();
+    const currMonth = today.getMonth() + 1;
+
+    const existingCats = await db.categories.toArray();
+    const existingOrigins = await db.origins.toArray();
+    const existingFixed = await db.fixedExpenses.toArray();
+    const existingFixedEntries = await db.fixedEntries.toArray();
+    const fixedGroups = await db.fixedGroups.toArray();
+
+    const catByLower = new Map<string, Category>(
+      existingCats.filter((c) => !c.deletedAtUtc).map((c) => [c.name.trim().toLowerCase(), c]),
+    );
+    const originByLower = new Map<string, Origin>(
+      existingOrigins.filter((o) => !o.deletedAtUtc).map((o) => [o.name.trim().toLowerCase(), o]),
+    );
+    const fixedByLower = new Map<string, FixedExpense>(
+      existingFixed.filter((f) => !f.deletedAtUtc).map((f) => [f.name.trim().toLowerCase(), f]),
+    );
+    const entryByKey = new Map<string, FixedEntry>(
+      existingFixedEntries
+        .filter((e) => !e.deletedAtUtc)
+        .map((e) => [`${e.fixedExpenseId}:${e.year}:${e.month}`, e]),
+    );
+
+    const newCats: Category[] = [];
+    const newOrigins: Origin[] = [];
+    const newTxs: Transaction[] = [];
+    const newFixedExpenses: FixedExpense[] = [];
+    const newFixedEntries: FixedEntry[] = [];
+    const newPurchases: CardPurchase[] = [];
+    const newInstallments: CardInstallment[] = [];
+
+    let catSort = existingCats.reduce((m, c) => Math.max(m, c.sortOrder), 0);
+    let origSort = existingOrigins.reduce((m, o) => Math.max(m, o.sortOrder), 0);
+
+    const resolveCategory = (rawName: string, flow: 'in' | 'out'): string | null => {
+      const clean = rawName.trim();
+      if (!clean) return null;
+      const key = clean.toLowerCase();
+      const existing = catByLower.get(key);
+      if (existing) return existing.id;
+      const created: Category = {
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        name: clean,
+        defaultFlow: flow,
+        color: PASTEL_SWATCHES[(catSort++) % PASTEL_SWATCHES.length],
+        icon: 'tag',
+        sortOrder: catSort,
+        archived: false,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+      catByLower.set(key, created);
+      newCats.push(created);
+      return created.id;
+    };
+
+    const resolveOrigin = (rawName: string, currency: CurrencyCode): string => {
+      const clean = rawName.trim() || (currency === 'USD' ? 'BBVA' : 'MercadoPago');
+      const key = clean.toLowerCase();
+      const existing = originByLower.get(key);
+      if (existing) return existing.id;
+      const isCash = key.includes('efectivo') || key === 'cash';
+      const created: Origin = {
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        name: clean,
+        kind: isCash ? 'cash' : 'digital',
+        supportsArs: true,
+        supportsUsd: !isCash && currency === 'USD',
+        includeInReconciliation: !isCash,
+        color: PASTEL_SWATCHES[(origSort++) % PASTEL_SWATCHES.length],
+        sortOrder: origSort,
+        archived: false,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+      originByLower.set(key, created);
+      newOrigins.push(created);
+      return created.id;
+    };
+
+    // 1. Transacciones
+    for (const raw of params.transactions) {
+      const catId = resolveCategory(raw.categoryName, raw.type);
+      const origId = resolveOrigin(raw.originName, raw.currency);
+      newTxs.push({
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        date: raw.date,
+        type: raw.type,
+        description: raw.description,
+        categoryId: catId,
+        originId: origId,
+        destinationOriginId: null,
+        currency: raw.currency,
+        amountMinorUnits: raw.amountMinorUnits,
+        destinationCurrency: null,
+        destinationAmountMinorUnits: null,
+        groupId: null,
+        expectingReimbursement: false,
+        notes: `Importado de ${raw.sheetName}`,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      });
+    }
+
+    // 2. Fijos mensuales
+    const defaultFixedGroupId = fixedGroups[0]?.id ?? null;
+    for (const row of params.fixedRows) {
+      const key = row.name.trim().toLowerCase();
+      let fixed = fixedByLower.get(key);
+      if (!fixed) {
+        const lastAmt = row.monthlyAmounts[row.monthlyAmounts.length - 1]?.amountMinorUnits ?? null;
+        fixed = {
+          id: generateId(),
+          userId: LOCAL_USER_ID,
+          name: row.name.trim(),
+          groupId: defaultFixedGroupId,
+          frequency: 'monthly',
+          currency: row.currency,
+          paymentMode: 'direct',
+          defaultCategoryId: null,
+          defaultOriginId: null,
+          creditCardId: null,
+          dueDay: null,
+          defaultAmountMinorUnits: lastAmt,
+          notes: `Importado de ${row.sheetName}`,
+          active: true,
+          createdAtUtc: now,
+          updatedAtUtc: now,
+          deletedAtUtc: null,
+        };
+        fixedByLower.set(key, fixed);
+        newFixedExpenses.push(fixed);
+      }
+
+      for (const m of row.monthlyAmounts) {
+        const eKey = `${fixed.id}:${row.year}:${m.month}`;
+        const prev = entryByKey.get(eKey);
+        const isPast = row.year < currYear || (row.year === currYear && m.month < currMonth);
+        const entry: FixedEntry = {
+          id: prev?.id ?? generateId(),
+          userId: LOCAL_USER_ID,
+          fixedExpenseId: fixed.id,
+          year: row.year,
+          month: m.month,
+          status: isPast ? 'paid' : 'pending',
+          amountMinorUnits: m.amountMinorUnits,
+          linkedTransactionId: prev?.linkedTransactionId ?? null,
+          createdAtUtc: prev?.createdAtUtc ?? now,
+          updatedAtUtc: now,
+          deletedAtUtc: null,
+        };
+        entryByKey.set(eKey, entry);
+        newFixedEntries.push(entry);
+      }
+    }
+
+    // 3. Compras en tarjeta y cuotas
+    for (const raw of params.cardPurchases) {
+      if (!params.targetCardId) continue;
+      const purchaseId = generateId();
+      newPurchases.push({
+        id: purchaseId,
+        userId: LOCAL_USER_ID,
+        creditCardId: params.targetCardId,
+        description: raw.description,
+        categoryId: null,
+        currency: raw.currency,
+        totalAmountMinorUnits: raw.totalAmountMinorUnits,
+        installmentsCount: raw.installments.length,
+        firstStatementYear: raw.firstStatementYear,
+        firstStatementMonth: raw.firstStatementMonth,
+        isReimbursable: raw.description.toLowerCase().includes('presto'),
+        groupId: null,
+        notes: `Importado de ${raw.sheetName}`,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      });
+
+      raw.installments.forEach((inst, idx) => {
+        const isPast =
+          params.markPastInstallmentsPaid &&
+          (inst.year < currYear || (inst.year === currYear && inst.month < currMonth));
+        newInstallments.push({
+          id: generateId(),
+          userId: LOCAL_USER_ID,
+          purchaseId,
+          statementYear: inst.year,
+          statementMonth: inst.month,
+          installmentNumber: idx + 1,
+          amountMinorUnits: inst.amountMinorUnits,
+          status: isPast ? 'paid' : 'pending',
+          paymentTransactionId: null,
+          createdAtUtc: now,
+          updatedAtUtc: now,
+          deletedAtUtc: null,
+        });
+      });
+    }
+
+    await db.transaction(
+      'rw',
+      [
+        db.categories,
+        db.origins,
+        db.transactions,
+        db.fixedExpenses,
+        db.fixedEntries,
+        db.cardPurchases,
+        db.cardInstallments,
+        db.syncOutbox,
+      ],
+      async () => {
+        if (newCats.length) {
+          await db.categories.bulkPut(newCats);
+          for (const c of newCats) await this.enqueueMutation('category', c.id, 'upsert', c);
+        }
+        if (newOrigins.length) {
+          await db.origins.bulkPut(newOrigins);
+          for (const o of newOrigins) await this.enqueueMutation('origin', o.id, 'upsert', o);
+        }
+        if (newTxs.length) {
+          await db.transactions.bulkPut(newTxs);
+          for (const t of newTxs) await this.enqueueMutation('transaction', t.id, 'upsert', t);
+        }
+        if (newFixedExpenses.length) {
+          await db.fixedExpenses.bulkPut(newFixedExpenses);
+          for (const f of newFixedExpenses) {
+            await this.enqueueMutation('fixedExpense', f.id, 'upsert', f);
+          }
+        }
+        if (newFixedEntries.length) {
+          await db.fixedEntries.bulkPut(newFixedEntries);
+          for (const e of newFixedEntries) {
+            await this.enqueueMutation('fixedEntry', e.id, 'upsert', e);
+          }
+        }
+        if (newPurchases.length) {
+          await db.cardPurchases.bulkPut(newPurchases);
+          for (const p of newPurchases) {
+            await this.enqueueMutation('cardPurchase', p.id, 'upsert', p);
+          }
+        }
+        if (newInstallments.length) {
+          await db.cardInstallments.bulkPut(newInstallments);
+          for (const i of newInstallments) {
+            await this.enqueueMutation('cardInstallment', i.id, 'upsert', i);
+          }
+        }
+      },
+    );
+
+    return {
+      importedTransactions: newTxs.length,
+      importedFixedExpenses: newFixedExpenses.length,
+      importedFixedEntries: newFixedEntries.length,
+      importedCardPurchases: newPurchases.length,
+      createdCategories: newCats.length,
+      createdOrigins: newOrigins.length,
+    };
   }
 
   private async enqueueMutation(
