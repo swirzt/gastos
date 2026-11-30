@@ -4,20 +4,36 @@ import { db, ensureSeeded } from '../db/gastos-db';
 import {
   type AppPreferences,
   type BackupPayload,
+  type CardInstallment,
+  type CardPurchase,
   type Category,
   type CategoryFlow,
   type CreditCard,
   type CurrencyCode,
   firstDayOfNextMonth,
+  type FixedEntry,
+  type FixedEntryStatus,
+  type FixedExpense,
+  type FixedFrequency,
+  type FixedGroup,
+  type FixedPaymentMode,
+  formatMonthLabel,
   generateId,
   LOCAL_USER_ID,
   type Origin,
   type OriginKind,
   type Reconciliation,
   type ReconciliationItem,
+  type SyncEntityType,
   type Transaction,
   type TransactionType,
 } from '../models/finance.models';
+import {
+  addMonths,
+  buildInstallmentAmounts,
+  computeCardStatement,
+  pesifyUsdMinorUnits,
+} from '../utils/phase2-calculations';
 import { ExchangeRateService } from './exchange-rate.service';
 
 export interface SaveTransactionInput {
@@ -64,6 +80,82 @@ export interface SaveCreditCardInput {
   supportsUsd: boolean;
 }
 
+export interface SaveCardPurchaseInput {
+  id?: string;
+  creditCardId: string;
+  description: string;
+  categoryId: string | null;
+  currency: CurrencyCode;
+  totalAmountMinorUnits: number;
+  installmentsCount: number;
+  firstStatementYear: number;
+  firstStatementMonth: number;
+  isReimbursable?: boolean;
+  notes?: string | null;
+}
+
+export interface PayCardStatementInput {
+  creditCardId: string;
+  year: number;
+  month: number;
+  paymentDate: string;
+  arsOriginId: string;
+  usdOriginId: string | null;
+  /** Subtotal ARS editable (cuotas + fijos TC ARS). */
+  arsAmountMinorUnits: number;
+  /** Impuestos / sellos bancarios opcionales en ARS. */
+  bankTaxesArsMinorUnits: number;
+  /** Cómo se pagan los consumos USD del resumen. */
+  usdPaymentMode: 'usd_account' | 'pesified' | 'none';
+  usdAmountMinorUnits: number;
+  /** Cotización aplicada si usdPaymentMode === 'pesified'. */
+  usdPesifiedRate: number;
+  notes?: string | null;
+}
+
+export interface SaveFixedGroupInput {
+  id?: string;
+  name: string;
+  color: string;
+}
+
+export interface SaveFixedExpenseInput {
+  id?: string;
+  name: string;
+  groupId: string | null;
+  frequency: FixedFrequency;
+  currency: CurrencyCode;
+  paymentMode: FixedPaymentMode;
+  defaultCategoryId?: string | null;
+  defaultOriginId?: string | null;
+  creditCardId?: string | null;
+  dueDay?: number | null;
+  defaultAmountMinorUnits?: number | null;
+  notes?: string | null;
+  active?: boolean;
+}
+
+export interface SaveFixedEntryInput {
+  fixedExpenseId: string;
+  year: number;
+  month: number;
+  status: FixedEntryStatus;
+  amountMinorUnits: number | null;
+  linkedTransactionId?: string | null;
+}
+
+export interface PayDirectFixedInput {
+  fixedExpenseId: string;
+  year: number;
+  month: number;
+  amountMinorUnits: number;
+  createTransaction: boolean;
+  transactionDate: string;
+  categoryId: string | null;
+  originId: string;
+  notes?: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class FinanceStoreService {
   private readonly fx = inject(ExchangeRateService);
@@ -74,6 +166,11 @@ export class FinanceStoreService {
   readonly creditCards = signal<CreditCard[]>([]);
   readonly transactions = signal<Transaction[]>([]);
   readonly reconciliations = signal<Reconciliation[]>([]);
+  readonly cardPurchases = signal<CardPurchase[]>([]);
+  readonly cardInstallments = signal<CardInstallment[]>([]);
+  readonly fixedGroups = signal<FixedGroup[]>([]);
+  readonly fixedExpenses = signal<FixedExpense[]>([]);
+  readonly fixedEntries = signal<FixedEntry[]>([]);
   readonly preferences = signal<AppPreferences>({
     id: 'singleton',
     preferredDollarRate: 'bolsa',
@@ -110,6 +207,39 @@ export class FinanceStoreService {
 
   readonly originsMap = computed(() => new Map(this.origins().map((o) => [o.id, o])));
   readonly categoriesMap = computed(() => new Map(this.categories().map((c) => [c.id, c])));
+  readonly creditCardsMap = computed(() => new Map(this.creditCards().map((c) => [c.id, c])));
+  readonly fixedGroupsMap = computed(() => new Map(this.fixedGroups().map((g) => [g.id, g])));
+
+  readonly activeCardPurchases = computed(() =>
+    this.cardPurchases()
+      .filter((p) => !p.deletedAtUtc)
+      .sort(
+        (a, b) =>
+          b.firstStatementYear - a.firstStatementYear ||
+          b.firstStatementMonth - a.firstStatementMonth ||
+          b.createdAtUtc.localeCompare(a.createdAtUtc),
+      ),
+  );
+
+  readonly activeCardInstallments = computed(() =>
+    this.cardInstallments().filter((i) => !i.deletedAtUtc),
+  );
+
+  readonly activeFixedGroups = computed(() =>
+    this.fixedGroups()
+      .filter((g) => !g.deletedAtUtc)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
+  );
+
+  readonly activeFixedExpenses = computed(() =>
+    this.fixedExpenses()
+      .filter((f) => !f.deletedAtUtc)
+      .sort((a, b) => (a.dueDay ?? 99) - (b.dueDay ?? 99) || a.name.localeCompare(b.name)),
+  );
+
+  readonly activeFixedEntries = computed(() =>
+    this.fixedEntries().filter((e) => !e.deletedAtUtc),
+  );
 
   readonly activeTransactions = computed(() =>
     this.transactions()
@@ -186,6 +316,93 @@ export class FinanceStoreService {
     };
   });
 
+  /**
+   * Totales pendientes de tarjetas del mes en curso (cuotas + fijos con débito automático en TC).
+   * Se descuenta automáticamente del Disponible Real en la pantalla de Inicio.
+   */
+  readonly currentMonthCardsPending = computed(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const rate = this.effectiveDollarRate().sell;
+    const cards = this.activeCreditCards();
+    const purchases = this.activeCardPurchases();
+    const installments = this.activeCardInstallments();
+    const fixedExpenses = this.activeFixedExpenses();
+    const fixedEntries = this.activeFixedEntries();
+
+    let pendingArs = 0;
+    let pendingUsd = 0;
+    let cardsWithPending = 0;
+
+    for (const card of cards) {
+      const stmt = computeCardStatement(
+        card,
+        year,
+        month,
+        purchases,
+        installments,
+        fixedExpenses,
+        fixedEntries,
+        rate,
+        true,
+      );
+      pendingArs += stmt.pendingArs;
+      pendingUsd += stmt.pendingUsd;
+      if (stmt.pendingCount > 0) cardsWithPending++;
+    }
+
+    const pendingPesifiedArs = pendingArs + pesifyUsdMinorUnits(pendingUsd, rate);
+    return {
+      year,
+      month,
+      pendingArs,
+      pendingUsd,
+      pendingPesifiedArs,
+      cardsWithPending,
+    };
+  });
+
+  /** Disponible libre en Digital Pesos descontando el saldo pendiente en ARS de tarjetas del mes actual. */
+  readonly freeDigitalBalanceArs = computed(
+    () => this.digitalBalanceArs() - this.currentMonthCardsPending().pendingArs,
+  );
+
+  /** Disponible libre en Digital Pesos si además los consumos USD se pesificaran en pesos. */
+  readonly freeDigitalBalancePesifiedArs = computed(
+    () => this.digitalBalanceArs() - this.currentMonthCardsPending().pendingPesifiedArs,
+  );
+
+  /** Disponible libre en USD descontando el saldo pendiente en USD de tarjetas del mes actual. */
+  readonly freeUsdBalance = computed(
+    () => this.usdBalance() - this.currentMonthCardsPending().pendingUsd,
+  );
+
+  readonly currentMonthFixedStatus = computed(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const monthly = this.activeFixedExpenses().filter(
+      (f) => f.frequency === 'monthly' && f.active,
+    );
+    const entryMap = new Map(
+      this.activeFixedEntries()
+        .filter((e) => e.year === year && e.month === month)
+        .map((e) => [e.fixedExpenseId, e]),
+    );
+    let total = 0;
+    let paid = 0;
+    let pending = 0;
+    for (const f of monthly) {
+      const e = entryMap.get(f.id);
+      if (e?.status === 'na') continue;
+      total++;
+      if (e?.status === 'paid') paid++;
+      else pending++;
+    }
+    return { total, paid, pending };
+  });
+
   readonly frequentDescriptions = computed(() => {
     const counts = new Map<string, number>();
     for (const tx of this.activeTransactions()) {
@@ -207,6 +424,13 @@ export class FinanceStoreService {
     liveQuery(() => db.creditCards.toArray()).subscribe((rows) => this.creditCards.set(rows));
     liveQuery(() => db.transactions.toArray()).subscribe((rows) => this.transactions.set(rows));
     liveQuery(() => db.reconciliations.toArray()).subscribe((rows) => this.reconciliations.set(rows));
+    liveQuery(() => db.cardPurchases.toArray()).subscribe((rows) => this.cardPurchases.set(rows));
+    liveQuery(() => db.cardInstallments.toArray()).subscribe((rows) =>
+      this.cardInstallments.set(rows),
+    );
+    liveQuery(() => db.fixedGroups.toArray()).subscribe((rows) => this.fixedGroups.set(rows));
+    liveQuery(() => db.fixedExpenses.toArray()).subscribe((rows) => this.fixedExpenses.set(rows));
+    liveQuery(() => db.fixedEntries.toArray()).subscribe((rows) => this.fixedEntries.set(rows));
     liveQuery(() => db.preferences.get('singleton')).subscribe((p) => {
       if (p) this.preferences.set(p);
     });
@@ -490,6 +714,490 @@ export class FinanceStoreService {
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Fase 2: Tarjetas de Crédito, Cuotas y Pago de Resumen
+  // ---------------------------------------------------------------------------
+
+  async saveCardPurchase(input: SaveCardPurchaseInput): Promise<CardPurchase> {
+    const now = new Date().toISOString();
+    const existing = input.id ? await db.cardPurchases.get(input.id) : undefined;
+    const count = Math.max(1, Math.min(60, Math.floor(input.installmentsCount)));
+    const totalMinor = Math.max(0, Math.round(input.totalAmountMinorUnits));
+
+    const purchase: CardPurchase = {
+      id: existing?.id ?? generateId(),
+      userId: LOCAL_USER_ID,
+      creditCardId: input.creditCardId,
+      description: input.description.trim(),
+      categoryId: input.categoryId,
+      currency: input.currency,
+      totalAmountMinorUnits: totalMinor,
+      installmentsCount: count,
+      firstStatementYear: input.firstStatementYear,
+      firstStatementMonth: input.firstStatementMonth,
+      isReimbursable: input.isReimbursable ?? false,
+      groupId: existing?.groupId ?? null,
+      notes: input.notes?.trim() || null,
+      createdAtUtc: existing?.createdAtUtc ?? now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    const existingInstallments = existing
+      ? (await db.cardInstallments.where('purchaseId').equals(existing.id).toArray()).filter(
+          (i) => !i.deletedAtUtc,
+        )
+      : [];
+    const byNumber = new Map(existingInstallments.map((i) => [i.installmentNumber, i]));
+    const amounts = buildInstallmentAmounts(totalMinor, count);
+
+    const nextInstallments: CardInstallment[] = amounts.map((amt, idx) => {
+      const num = idx + 1;
+      const { year, month } = addMonths(
+        purchase.firstStatementYear,
+        purchase.firstStatementMonth,
+        idx,
+      );
+      const prev = byNumber.get(num);
+      return {
+        id: prev?.id ?? generateId(),
+        userId: LOCAL_USER_ID,
+        purchaseId: purchase.id,
+        statementYear: year,
+        statementMonth: month,
+        installmentNumber: num,
+        amountMinorUnits: amt,
+        status: prev?.status ?? 'pending',
+        paymentTransactionId: prev?.paymentTransactionId ?? null,
+        createdAtUtc: prev?.createdAtUtc ?? now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+    });
+
+    const removedInstallments: CardInstallment[] = existingInstallments
+      .filter((i) => i.installmentNumber > count)
+      .map((i) => ({ ...i, deletedAtUtc: now, updatedAtUtc: now }));
+
+    await db.transaction(
+      'rw',
+      [db.cardPurchases, db.cardInstallments, db.syncOutbox],
+      async () => {
+        await db.cardPurchases.put(purchase);
+        await this.enqueueMutation('cardPurchase', purchase.id, 'upsert', purchase);
+
+        for (const inst of nextInstallments) {
+          await db.cardInstallments.put(inst);
+          await this.enqueueMutation('cardInstallment', inst.id, 'upsert', inst);
+        }
+        for (const rem of removedInstallments) {
+          await db.cardInstallments.put(rem);
+          await this.enqueueMutation('cardInstallment', rem.id, 'delete', rem);
+        }
+      },
+    );
+
+    return purchase;
+  }
+
+  async deleteCardPurchase(purchaseId: string): Promise<void> {
+    const existing = await db.cardPurchases.get(purchaseId);
+    if (!existing) return;
+    const now = new Date().toISOString();
+    const deletedPurchase: CardPurchase = { ...existing, deletedAtUtc: now, updatedAtUtc: now };
+    const installments = await db.cardInstallments.where('purchaseId').equals(purchaseId).toArray();
+
+    await db.transaction(
+      'rw',
+      [db.cardPurchases, db.cardInstallments, db.syncOutbox],
+      async () => {
+        await db.cardPurchases.put(deletedPurchase);
+        await this.enqueueMutation('cardPurchase', purchaseId, 'delete', deletedPurchase);
+
+        for (const inst of installments) {
+          if (inst.deletedAtUtc) continue;
+          const delInst: CardInstallment = { ...inst, deletedAtUtc: now, updatedAtUtc: now };
+          await db.cardInstallments.put(delInst);
+          await this.enqueueMutation('cardInstallment', delInst.id, 'delete', delInst);
+        }
+      },
+    );
+  }
+
+  async toggleInstallmentStatus(installmentId: string): Promise<void> {
+    const existing = await db.cardInstallments.get(installmentId);
+    if (!existing || existing.deletedAtUtc) return;
+    const now = new Date().toISOString();
+    const nextStatus = existing.status === 'paid' ? 'pending' : 'paid';
+    const updated: CardInstallment = {
+      ...existing,
+      status: nextStatus,
+      paymentTransactionId: nextStatus === 'pending' ? null : existing.paymentTransactionId,
+      updatedAtUtc: now,
+    };
+    await db.transaction('rw', [db.cardInstallments, db.syncOutbox], async () => {
+      await db.cardInstallments.put(updated);
+      await this.enqueueMutation('cardInstallment', updated.id, 'upsert', updated);
+    });
+  }
+
+  async payCardStatement(
+    input: PayCardStatementInput,
+  ): Promise<{ arsTransaction: Transaction | null; usdTransaction: Transaction | null }> {
+    const card = this.creditCardsMap().get(input.creditCardId);
+    if (!card) throw new Error('Tarjeta no encontrada.');
+
+    const now = new Date().toISOString();
+    const monthLabel = formatMonthLabel(input.year, input.month);
+    const cardCat =
+      this.activeCategories().find((c) => c.name.toLowerCase().includes('tarjeta')) ?? null;
+
+    const stmt = computeCardStatement(
+      card,
+      input.year,
+      input.month,
+      this.activeCardPurchases(),
+      this.activeCardInstallments(),
+      this.activeFixedExpenses(),
+      this.activeFixedEntries(),
+      input.usdPesifiedRate || this.effectiveDollarRate().sell,
+      true,
+    );
+
+    const pesifiedUsdArs =
+      input.usdPaymentMode === 'pesified' && input.usdAmountMinorUnits > 0
+        ? pesifyUsdMinorUnits(input.usdAmountMinorUnits, input.usdPesifiedRate)
+        : 0;
+
+    const totalArsOut =
+      Math.max(0, Math.round(input.arsAmountMinorUnits)) +
+      Math.max(0, Math.round(input.bankTaxesArsMinorUnits)) +
+      pesifiedUsdArs;
+
+    const noteParts: string[] = [];
+    if (input.bankTaxesArsMinorUnits > 0) {
+      noteParts.push(`Incluye impuestos/sellos: $ ${(input.bankTaxesArsMinorUnits / 100).toLocaleString('es-AR')}`);
+    }
+    if (input.usdPaymentMode === 'pesified' && input.usdAmountMinorUnits > 0) {
+      noteParts.push(
+        `USD pesificado: US$ ${(input.usdAmountMinorUnits / 100).toLocaleString('es-AR')} @ $ ${input.usdPesifiedRate.toLocaleString('es-AR')}`,
+      );
+    }
+    if (input.notes?.trim()) {
+      noteParts.push(input.notes.trim());
+    }
+    const combinedNotes = noteParts.length ? noteParts.join(' · ') : null;
+
+    let arsTx: Transaction | null = null;
+    if (totalArsOut > 0) {
+      arsTx = {
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        date: input.paymentDate,
+        type: 'out',
+        description: `Pago ${card.name} (${monthLabel})`,
+        categoryId: cardCat?.id ?? null,
+        originId: input.arsOriginId,
+        destinationOriginId: null,
+        currency: 'ARS',
+        amountMinorUnits: totalArsOut,
+        destinationCurrency: null,
+        destinationAmountMinorUnits: null,
+        groupId: null,
+        expectingReimbursement: false,
+        notes: combinedNotes,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+    }
+
+    let usdTx: Transaction | null = null;
+    if (
+      input.usdPaymentMode === 'usd_account' &&
+      input.usdAmountMinorUnits > 0 &&
+      input.usdOriginId
+    ) {
+      usdTx = {
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        date: input.paymentDate,
+        type: 'out',
+        description: `Pago USD ${card.name} (${monthLabel})`,
+        categoryId: cardCat?.id ?? null,
+        originId: input.usdOriginId,
+        destinationOriginId: null,
+        currency: 'USD',
+        amountMinorUnits: Math.round(input.usdAmountMinorUnits),
+        destinationCurrency: null,
+        destinationAmountMinorUnits: null,
+        groupId: null,
+        expectingReimbursement: false,
+        notes: input.notes?.trim() || null,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+    }
+
+    const pendingInstallments = stmt.installments.filter((l) => l.installment.status === 'pending');
+    const pendingFixedLines = stmt.fixedItems.filter((l) => l.status === 'pending');
+
+    await db.transaction(
+      'rw',
+      [db.transactions, db.cardInstallments, db.fixedEntries, db.syncOutbox],
+      async () => {
+        if (arsTx) {
+          await db.transactions.put(arsTx);
+          await this.enqueueMutation('transaction', arsTx.id, 'upsert', arsTx);
+        }
+        if (usdTx) {
+          await db.transactions.put(usdTx);
+          await this.enqueueMutation('transaction', usdTx.id, 'upsert', usdTx);
+        }
+
+        for (const line of pendingInstallments) {
+          const linkedId =
+            line.purchase.currency === 'USD'
+              ? (usdTx?.id ?? arsTx?.id ?? null)
+              : (arsTx?.id ?? null);
+          const paidInst: CardInstallment = {
+            ...line.installment,
+            status: 'paid',
+            paymentTransactionId: linkedId,
+            updatedAtUtc: now,
+          };
+          await db.cardInstallments.put(paidInst);
+          await this.enqueueMutation('cardInstallment', paidInst.id, 'upsert', paidInst);
+        }
+
+        for (const line of pendingFixedLines) {
+          const linkedId =
+            line.fixed.currency === 'USD'
+              ? (usdTx?.id ?? arsTx?.id ?? null)
+              : (arsTx?.id ?? null);
+          const entry: FixedEntry = {
+            id: line.entry?.id ?? generateId(),
+            userId: LOCAL_USER_ID,
+            fixedExpenseId: line.fixed.id,
+            year: input.year,
+            month: input.month,
+            status: 'paid',
+            amountMinorUnits:
+              line.entry?.amountMinorUnits ??
+              (line.effectiveAmountMinorUnits > 0 ? line.effectiveAmountMinorUnits : null),
+            linkedTransactionId: linkedId,
+            createdAtUtc: line.entry?.createdAtUtc ?? now,
+            updatedAtUtc: now,
+            deletedAtUtc: null,
+          };
+          await db.fixedEntries.put(entry);
+          await this.enqueueMutation('fixedEntry', entry.id, 'upsert', entry);
+        }
+      },
+    );
+
+    return { arsTransaction: arsTx, usdTransaction: usdTx };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fase 2: Gastos Fijos Mensuales y Anuales
+  // ---------------------------------------------------------------------------
+
+  async saveFixedGroup(input: SaveFixedGroupInput): Promise<FixedGroup> {
+    const now = new Date().toISOString();
+    const existing = input.id ? await db.fixedGroups.get(input.id) : undefined;
+    const maxSort = this.fixedGroups().reduce((m, g) => Math.max(m, g.sortOrder), 0);
+
+    const record: FixedGroup = {
+      id: existing?.id ?? generateId(),
+      userId: LOCAL_USER_ID,
+      name: input.name.trim(),
+      color: input.color,
+      sortOrder: existing?.sortOrder ?? maxSort + 1,
+      createdAtUtc: existing?.createdAtUtc ?? now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    await db.transaction('rw', [db.fixedGroups, db.syncOutbox], async () => {
+      await db.fixedGroups.put(record);
+      await this.enqueueMutation('fixedGroup', record.id, 'upsert', record);
+    });
+    return record;
+  }
+
+  async deleteFixedGroup(id: string): Promise<void> {
+    const existing = await db.fixedGroups.get(id);
+    if (!existing) return;
+    const now = new Date().toISOString();
+    const deleted: FixedGroup = { ...existing, deletedAtUtc: now, updatedAtUtc: now };
+    await db.transaction('rw', [db.fixedGroups, db.syncOutbox], async () => {
+      await db.fixedGroups.put(deleted);
+      await this.enqueueMutation('fixedGroup', id, 'delete', deleted);
+    });
+  }
+
+  async saveFixedExpense(input: SaveFixedExpenseInput): Promise<FixedExpense> {
+    const now = new Date().toISOString();
+    const existing = input.id ? await db.fixedExpenses.get(input.id) : undefined;
+
+    const record: FixedExpense = {
+      id: existing?.id ?? generateId(),
+      userId: LOCAL_USER_ID,
+      name: input.name.trim(),
+      groupId: input.groupId,
+      frequency: input.frequency,
+      currency: input.currency,
+      paymentMode: input.paymentMode,
+      defaultCategoryId: input.paymentMode === 'direct' ? (input.defaultCategoryId ?? null) : null,
+      defaultOriginId: input.paymentMode === 'direct' ? (input.defaultOriginId ?? null) : null,
+      creditCardId: input.paymentMode === 'credit_card' ? (input.creditCardId ?? null) : null,
+      dueDay:
+        input.dueDay != null && input.dueDay >= 1 && input.dueDay <= 31
+          ? Math.floor(input.dueDay)
+          : null,
+      defaultAmountMinorUnits:
+        input.defaultAmountMinorUnits != null && input.defaultAmountMinorUnits > 0
+          ? Math.round(input.defaultAmountMinorUnits)
+          : null,
+      notes: input.notes?.trim() || null,
+      active: input.active ?? existing?.active ?? true,
+      createdAtUtc: existing?.createdAtUtc ?? now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    await db.transaction('rw', [db.fixedExpenses, db.syncOutbox], async () => {
+      await db.fixedExpenses.put(record);
+      await this.enqueueMutation('fixedExpense', record.id, 'upsert', record);
+    });
+    return record;
+  }
+
+  async toggleActiveFixedExpense(id: string): Promise<void> {
+    const existing = await db.fixedExpenses.get(id);
+    if (!existing) return;
+    const updated: FixedExpense = {
+      ...existing,
+      active: !existing.active,
+      updatedAtUtc: new Date().toISOString(),
+    };
+    await db.transaction('rw', [db.fixedExpenses, db.syncOutbox], async () => {
+      await db.fixedExpenses.put(updated);
+      await this.enqueueMutation('fixedExpense', id, 'upsert', updated);
+    });
+  }
+
+  async deleteFixedExpense(id: string): Promise<void> {
+    const existing = await db.fixedExpenses.get(id);
+    if (!existing) return;
+    const now = new Date().toISOString();
+    const deleted: FixedExpense = { ...existing, deletedAtUtc: now, updatedAtUtc: now };
+    await db.transaction('rw', [db.fixedExpenses, db.syncOutbox], async () => {
+      await db.fixedExpenses.put(deleted);
+      await this.enqueueMutation('fixedExpense', id, 'delete', deleted);
+    });
+  }
+
+  async saveFixedEntry(input: SaveFixedEntryInput): Promise<FixedEntry> {
+    const now = new Date().toISOString();
+    const existing = (await db.fixedEntries
+      .where('fixedExpenseId')
+      .equals(input.fixedExpenseId)
+      .toArray()).find((e) => !e.deletedAtUtc && e.year === input.year && e.month === input.month);
+
+    const record: FixedEntry = {
+      id: existing?.id ?? generateId(),
+      userId: LOCAL_USER_ID,
+      fixedExpenseId: input.fixedExpenseId,
+      year: input.year,
+      month: input.month,
+      status: input.status,
+      amountMinorUnits:
+        input.amountMinorUnits != null && input.amountMinorUnits >= 0
+          ? Math.round(input.amountMinorUnits)
+          : null,
+      linkedTransactionId:
+        input.linkedTransactionId !== undefined
+          ? input.linkedTransactionId
+          : (existing?.linkedTransactionId ?? null),
+      createdAtUtc: existing?.createdAtUtc ?? now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    await db.transaction('rw', [db.fixedEntries, db.syncOutbox], async () => {
+      await db.fixedEntries.put(record);
+      await this.enqueueMutation('fixedEntry', record.id, 'upsert', record);
+    });
+    return record;
+  }
+
+  async payDirectFixedExpense(
+    input: PayDirectFixedInput,
+  ): Promise<{ entry: FixedEntry; transaction: Transaction | null }> {
+    const fixed = await db.fixedExpenses.get(input.fixedExpenseId);
+    if (!fixed) throw new Error('Gasto fijo no encontrado.');
+
+    const now = new Date().toISOString();
+    const existing = (await db.fixedEntries
+      .where('fixedExpenseId')
+      .equals(input.fixedExpenseId)
+      .toArray()).find((e) => !e.deletedAtUtc && e.year === input.year && e.month === input.month);
+
+    let tx: Transaction | null = null;
+    if (input.createTransaction && input.amountMinorUnits > 0 && !existing?.linkedTransactionId) {
+      const periodLabel =
+        input.month === 0 ? `Anual ${input.year}` : formatMonthLabel(input.year, input.month);
+      tx = {
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        date: input.transactionDate,
+        type: 'out',
+        description: fixed.name,
+        categoryId: input.categoryId,
+        originId: input.originId,
+        destinationOriginId: null,
+        currency: fixed.currency,
+        amountMinorUnits: Math.round(input.amountMinorUnits),
+        destinationCurrency: null,
+        destinationAmountMinorUnits: null,
+        groupId: null,
+        expectingReimbursement: false,
+        notes: input.notes?.trim() || `Pago fijo (${periodLabel})`,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+    }
+
+    const entry: FixedEntry = {
+      id: existing?.id ?? generateId(),
+      userId: LOCAL_USER_ID,
+      fixedExpenseId: fixed.id,
+      year: input.year,
+      month: input.month,
+      status: 'paid',
+      amountMinorUnits: Math.round(input.amountMinorUnits),
+      linkedTransactionId: tx?.id ?? existing?.linkedTransactionId ?? null,
+      createdAtUtc: existing?.createdAtUtc ?? now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    await db.transaction('rw', [db.fixedEntries, db.transactions, db.syncOutbox], async () => {
+      if (tx) {
+        await db.transactions.put(tx);
+        await this.enqueueMutation('transaction', tx.id, 'upsert', tx);
+      }
+      await db.fixedEntries.put(entry);
+      await this.enqueueMutation('fixedEntry', entry.id, 'upsert', entry);
+    });
+
+    return { entry, transaction: tx };
+  }
+
   async updatePreferences(partial: Partial<Omit<AppPreferences, 'id'>>): Promise<void> {
     const next: AppPreferences = {
       ...this.preferences(),
@@ -502,13 +1210,18 @@ export class FinanceStoreService {
 
   async exportBackupJson(): Promise<string> {
     const payload: BackupPayload = {
-      version: 1,
+      version: 2,
       exportedAtUtc: new Date().toISOString(),
       origins: await db.origins.toArray(),
       categories: await db.categories.toArray(),
       creditCards: await db.creditCards.toArray(),
       transactions: await db.transactions.toArray(),
       reconciliations: await db.reconciliations.toArray(),
+      cardPurchases: await db.cardPurchases.toArray(),
+      cardInstallments: await db.cardInstallments.toArray(),
+      fixedGroups: await db.fixedGroups.toArray(),
+      fixedExpenses: await db.fixedExpenses.toArray(),
+      fixedEntries: await db.fixedEntries.toArray(),
       preferences: (await db.preferences.get('singleton')) ?? null,
     };
     return JSON.stringify(payload, null, 2);
@@ -516,13 +1229,25 @@ export class FinanceStoreService {
 
   async importBackupJson(rawJson: string): Promise<void> {
     const parsed = JSON.parse(rawJson) as BackupPayload;
-    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.transactions)) {
+    if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || !Array.isArray(parsed.transactions)) {
       throw new Error('Formato de backup JSON inválido.');
     }
 
     await db.transaction(
       'rw',
-      [db.origins, db.categories, db.creditCards, db.transactions, db.reconciliations, db.preferences],
+      [
+        db.origins,
+        db.categories,
+        db.creditCards,
+        db.transactions,
+        db.reconciliations,
+        db.cardPurchases,
+        db.cardInstallments,
+        db.fixedGroups,
+        db.fixedExpenses,
+        db.fixedEntries,
+        db.preferences,
+      ],
       async () => {
         if (parsed.origins?.length) {
           await db.origins.clear();
@@ -544,6 +1269,28 @@ export class FinanceStoreService {
         if (parsed.reconciliations?.length) {
           await db.reconciliations.bulkPut(parsed.reconciliations);
         }
+        if (parsed.version >= 2) {
+          await db.cardPurchases.clear();
+          if (parsed.cardPurchases?.length) {
+            await db.cardPurchases.bulkPut(parsed.cardPurchases);
+          }
+          await db.cardInstallments.clear();
+          if (parsed.cardInstallments?.length) {
+            await db.cardInstallments.bulkPut(parsed.cardInstallments);
+          }
+          if (parsed.fixedGroups?.length) {
+            await db.fixedGroups.clear();
+            await db.fixedGroups.bulkPut(parsed.fixedGroups);
+          }
+          await db.fixedExpenses.clear();
+          if (parsed.fixedExpenses?.length) {
+            await db.fixedExpenses.bulkPut(parsed.fixedExpenses);
+          }
+          await db.fixedEntries.clear();
+          if (parsed.fixedEntries?.length) {
+            await db.fixedEntries.bulkPut(parsed.fixedEntries);
+          }
+        }
         if (parsed.preferences) {
           await db.preferences.put(parsed.preferences);
         }
@@ -552,7 +1299,7 @@ export class FinanceStoreService {
   }
 
   private async enqueueMutation(
-    entityType: 'origin' | 'category' | 'creditCard' | 'transaction' | 'reconciliation',
+    entityType: SyncEntityType,
     entityId: string,
     operation: 'upsert' | 'delete',
     payload: unknown,
