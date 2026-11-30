@@ -3,6 +3,8 @@ import { type CurrencyCode, toMinorUnits } from '../models/finance.models';
 export interface RawSheetData {
   name: string;
   rows: unknown[][];
+  /** Color RGB hex (ej. 'FFFF00', 'FF9900', '00FF00') por fila/columna cuando está disponible. */
+  cellColors?: (string | null)[][];
 }
 
 export interface ParsedExcelTransaction {
@@ -25,14 +27,24 @@ export interface ParsedExcelFixedRow {
   monthlyAmounts: { month: number; amountMinorUnits: number }[];
 }
 
+export type CardColorHint = 'mercadopago' | 'bbva' | 'paid_history' | 'other';
+
 export interface ParsedExcelCardPurchase {
+  key: string;
   sheetName: string;
   description: string;
   currency: CurrencyCode;
   firstStatementYear: number;
   firstStatementMonth: number;
   totalAmountMinorUnits: number;
-  installments: { year: number; month: number; amountMinorUnits: number }[];
+  rowColorHex: string | null;
+  colorHint: CardColorHint;
+  installments: {
+    year: number;
+    month: number;
+    amountMinorUnits: number;
+    isPaidByColor: boolean;
+  }[];
 }
 
 export interface ExcelWorkbookAnalysis {
@@ -45,6 +57,7 @@ export interface ExcelWorkbookAnalysis {
   cardPurchases: ParsedExcelCardPurchase[];
   detectedCategories: string[];
   detectedOrigins: string[];
+  detectedCardColors: { hex: string; label: string; hint: CardColorHint; count: number }[];
 }
 
 const SPANISH_MONTHS: Record<string, number> = {
@@ -76,9 +89,16 @@ const SPANISH_MONTHS: Record<string, number> = {
 };
 
 const CARRY_OVER_PATTERNS = [
-  /^restante\s+(efectivo|digital|usd|dolares)/i,
-  /^saldo\s+inicial/i,
-  /^arrastre/i,
+  /^restante\b/i,
+  /^resto\b/i,
+  /^sobrante\b/i,
+  /^saldo\s+(inicial|anterior)/i,
+  /^arrastre\b/i,
+];
+
+const USD_BALANCE_LABEL_PATTERNS = [
+  /^d[oó]lares?\s+banco\b/i,
+  /^d[oó]lares?\s+(restante|anterior|disponible|en\s+cuenta)/i,
 ];
 
 const IGNORE_ROW_NAMES = [
@@ -88,6 +108,8 @@ const IGNORE_ROW_NAMES = [
   /^aumentos?\b/i,
   /^resumen\b/i,
   /^d[oó]lar\b/i,
+  /^precio\s+d[oó]lar/i,
+  /^valor\s+pesificado/i,
   /^cotizaci[oó]n/i,
   /^producto\s*\/\s*mes/i,
   /^cosa$/i,
@@ -101,9 +123,32 @@ export function normalizeText(val: unknown): string {
   return String(val).trim();
 }
 
+export function normalizeHexColor(rgb: string | null | undefined): string | null {
+  if (!rgb) return null;
+  let clean = rgb.trim().toUpperCase().replace(/^#/, '');
+  // ARGB (8 chars) -> RGB (6 chars)
+  if (clean.length === 8) clean = clean.slice(2);
+  if (!/^[0-9A-F]{6}$/.test(clean)) return null;
+  if (clean === 'FFFFFF' || clean === '000000') return null;
+  return clean;
+}
+
+export function classifyCardRowColor(hex: string | null): { hint: CardColorHint; label: string } {
+  if (!hex) return { hint: 'other', label: 'Sin color' };
+  if (hex === 'FFFF00' || hex === 'FFF2CC' || hex === 'FFE599') {
+    return { hint: 'mercadopago', label: 'Amarillo (MercadoPago)' };
+  }
+  if (hex === 'FF9900' || hex === 'F6B26B' || hex === 'E69138') {
+    return { hint: 'bbva', label: 'Naranja (BBVA)' };
+  }
+  if (hex === '00FF00' || hex === '93C47D' || hex === 'B6D7A8') {
+    return { hint: 'paid_history', label: 'Verde (Histórico pagado)' };
+  }
+  return { hint: 'other', label: `Color #${hex}` };
+}
+
 export function excelSerialToIso(serial: number): string | null {
   if (!Number.isFinite(serial) || serial < 20000 || serial > 90000) return null;
-  // Excel epoch: 1899-12-30 UTC (compensando bug bisiesto 1900)
   const utcMs = Date.UTC(1899, 11, 30) + Math.floor(serial) * 86_400_000;
   const d = new Date(utcMs);
   const y = d.getUTCFullYear();
@@ -152,7 +197,6 @@ export function parseMonthYearHeader(val: unknown): { year: number; month: numbe
   }
   const str = String(val).trim().toLowerCase();
   if (!str) return null;
-  // Serial string like "45444.0"
   if (/^\d{5}(\.\d+)?$/.test(str)) {
     const iso = excelSerialToIso(Number(str));
     if (!iso) return null;
@@ -173,7 +217,6 @@ export function parseAmountNumber(val: unknown): number {
   let str = String(val).trim();
   if (!str) return 0;
   str = str.replace(/[$\sUSusd]/g, '');
-  // Formato argentino "1.234,56" -> "1234.56"
   if (str.includes(',') && str.includes('.')) {
     if (str.lastIndexOf(',') > str.lastIndexOf('.')) {
       str = str.replace(/\./g, '').replace(',', '.');
@@ -183,7 +226,6 @@ export function parseAmountNumber(val: unknown): number {
   } else if (str.includes(',')) {
     str = str.replace(',', '.');
   } else if (/^-?\d{1,3}(\.\d{3})+$/.test(str)) {
-    // Separador de miles argentino sin decimales (ej: "5.600" o "1.250.000")
     str = str.replace(/\./g, '');
   }
   const n = Number(str);
@@ -201,11 +243,16 @@ function isCarryOverDescription(desc: string): boolean {
   return CARRY_OVER_PATTERNS.some((re) => re.test(clean));
 }
 
+function isUsdBalanceLabel(desc: string): boolean {
+  const clean = desc.trim();
+  return USD_BALANCE_LABEL_PATTERNS.some((re) => re.test(clean));
+}
+
 /**
  * Analiza todas las hojas de un workbook (.xlsx) y detecta automáticamente:
- * - Hojas mensuales de movimientos (ARS + USD)
+ * - Hojas mensuales de movimientos (ARS + USD) con detección exacta de arrastres
  * - Hojas de Fijos Mensuales (Cosa | Ene..Dic)
- * - Hojas de Deudas Tarjeta (Producto / Mes | mes año...)
+ * - Hojas de Deudas Tarjeta (Producto / Mes | mes año...) con detección de colores por tarjeta
  */
 export function analyzeExcelWorkbook(sheets: RawSheetData[]): ExcelWorkbookAnalysis {
   const monthlySheets: ExcelWorkbookAnalysis['monthlySheets'] = [];
@@ -218,14 +265,12 @@ export function analyzeExcelWorkbook(sheets: RawSheetData[]): ExcelWorkbookAnaly
   const categoriesSet = new Set<string>();
   const originsSet = new Set<string>();
 
-  // 1. Primero detectamos hojas mensuales y las ordenamos cronológicamente
   const rawMonthly: { sheet: RawSheetData; year: number; month: number }[] = [];
 
   for (const sheet of sheets) {
     const lowerName = sheet.name.toLowerCase();
     const headerRow0 = sheet.rows[0] ?? [];
 
-    // Caso A: Hoja de Fijos Mensuales (ej: "Fijos Mensuales 2026")
     const fixedMatch = lowerName.match(/fijos?.*(20\d{2})/);
     if (fixedMatch) {
       const year = Number(fixedMatch[1]);
@@ -237,7 +282,6 @@ export function analyzeExcelWorkbook(sheets: RawSheetData[]): ExcelWorkbookAnaly
       continue;
     }
 
-    // Caso B: Hoja de Movimientos Mensuales (ej: "Noviembre 2026")
     const monthYear = parseMonthYearHeader(sheet.name);
     const hasTxHeader =
       normalizeText(headerRow0[0]).toLowerCase() === 'dia' &&
@@ -247,24 +291,43 @@ export function analyzeExcelWorkbook(sheets: RawSheetData[]): ExcelWorkbookAnaly
       continue;
     }
 
-    // Caso C: Hoja de Deudas Tarjeta ("Producto / Mes")
     const parsedCards = parseCardSheet(sheet);
     if (parsedCards.purchases.length > 0) {
       cardSheets.push({
         name: sheet.name,
         currency: parsedCards.currency,
         purchaseCount: parsedCards.purchases.length,
-        recommended: false, // se calcula abajo
+        recommended: false,
       });
       cardPurchases.push(...parsedCards.purchases);
     }
   }
 
-  // Ordenar hojas mensuales de más antigua a más nueva para detectar el primer mes
+  // Ordenar hojas mensuales de más antigua a más nueva para detectar arrastres con precisión
   rawMonthly.sort((a, b) => a.year - b.year || a.month - b.month);
+  let hasSeenUsdSheet = false;
+  let runningUsdMinor = 0;
+
   rawMonthly.forEach(({ sheet, year, month }, idx) => {
-    const isEarliestMonth = idx === 0;
-    const txs = parseMonthlySheet(sheet, year, month, isEarliestMonth);
+    const isEarliestArsMonth = idx === 0;
+    const txs = parseMonthlySheet(
+      sheet,
+      year,
+      month,
+      isEarliestArsMonth,
+      hasSeenUsdSheet,
+      runningUsdMinor,
+    );
+
+    const monthUsdTxs = txs.filter((t) => t.currency === 'USD');
+    if (monthUsdTxs.length > 0) {
+      hasSeenUsdSheet = true;
+      for (const utx of monthUsdTxs) {
+        if (utx.isCarryOver) continue;
+        runningUsdMinor += utx.type === 'in' ? utx.amountMinorUnits : -utx.amountMinorUnits;
+      }
+    }
+
     monthlySheets.push({ name: sheet.name, year, month, txCount: txs.length });
     for (const tx of txs) {
       if (tx.categoryName) categoriesSet.add(tx.categoryName);
@@ -273,12 +336,30 @@ export function analyzeExcelWorkbook(sheets: RawSheetData[]): ExcelWorkbookAnaly
     transactions.push(...txs);
   });
 
-  // Recomendar la hoja más completa por moneda en Deudas Tarjeta (evita duplicar sub-tablas)
+  // Recomendar la hoja más completa por moneda en Deudas Tarjeta
   for (const curr of ['ARS', 'USD'] as CurrencyCode[]) {
     const candidates = cardSheets.filter((s) => s.currency === curr);
     if (candidates.length > 0) {
       const best = candidates.reduce((a, b) => (b.purchaseCount > a.purchaseCount ? b : a));
       best.recommended = true;
+    }
+  }
+
+  // Agrupar colores detectados en compras de tarjeta
+  const colorCounts = new Map<string, { hex: string; label: string; hint: CardColorHint; count: number }>();
+  for (const p of cardPurchases) {
+    const key = p.rowColorHex ?? 'NONE';
+    const existing = colorCounts.get(key);
+    if (existing) {
+      existing.count++;
+    } else {
+      const info = classifyCardRowColor(p.rowColorHex);
+      colorCounts.set(key, {
+        hex: key,
+        label: info.label,
+        hint: info.hint,
+        count: 1,
+      });
     }
   }
 
@@ -303,6 +384,7 @@ export function analyzeExcelWorkbook(sheets: RawSheetData[]): ExcelWorkbookAnaly
     cardPurchases,
     detectedCategories: [...categoriesSet].sort((a, b) => a.localeCompare(b)),
     detectedOrigins: [...originsSet].sort((a, b) => a.localeCompare(b)),
+    detectedCardColors: [...colorCounts.values()].sort((a, b) => b.count - a.count),
   };
 }
 
@@ -310,7 +392,9 @@ function parseMonthlySheet(
   sheet: RawSheetData,
   year: number,
   month: number,
-  isEarliestMonth: boolean,
+  isEarliestArsMonth: boolean,
+  hasSeenUsdSheet: boolean,
+  prevMonthEndingUsdMinor: number,
 ): ParsedExcelTransaction[] {
   const header = sheet.rows[0] ?? [];
   const blocks: { startCol: number; currency: CurrencyCode }[] = [];
@@ -324,6 +408,8 @@ function parseMonthlySheet(
   }
 
   const out: ParsedExcelTransaction[] = [];
+  let usdCarryOverMatchedInSheet = false;
+
   for (let r = 1; r < sheet.rows.length; r++) {
     const row = sheet.rows[r];
     if (!row) continue;
@@ -333,16 +419,36 @@ function parseMonthlySheet(
       const dateIso = parseCellDateIso(row[c], year, month);
       const description = normalizeText(row[c + 1]);
       const categoryName = normalizeText(row[c + 2]);
-      const debe = parseAmountNumber(row[c + 3]); // Entrada
-      const haber = parseAmountNumber(row[c + 4]); // Salida
+      const debe = parseAmountNumber(row[c + 3]);
+      const haber = parseAmountNumber(row[c + 4]);
       const originName = normalizeText(row[c + 5]);
 
       if (!dateIso || !description) continue;
       if (debe <= 0 && haber <= 0) continue;
 
       const type: 'in' | 'out' = debe > 0 ? 'in' : 'out';
-      const amount = debe > 0 ? debe : haber;
-      const carryOver = !isEarliestMonth && isCarryOverDescription(description);
+      const amountMinor = toMinorUnits(debe > 0 ? debe : haber);
+
+      let carryOver = false;
+      if (block.currency === 'ARS') {
+        carryOver = !isEarliestArsMonth && type === 'in' && isCarryOverDescription(description);
+      } else {
+        // USD: detectar arrastres explícitos ("Restante Junio", "Sobrante Dolar")
+        // y arrastres implícitos ("Dolares Banco" cuyo monto coincide con el cierre USD del mes previo)
+        if (hasSeenUsdSheet && type === 'in') {
+          if (isCarryOverDescription(description)) {
+            carryOver = true;
+          } else if (
+            !usdCarryOverMatchedInSheet &&
+            prevMonthEndingUsdMinor > 0 &&
+            isUsdBalanceLabel(description) &&
+            Math.abs(amountMinor - prevMonthEndingUsdMinor) <= 5
+          ) {
+            carryOver = true;
+            usdCarryOverMatchedInSheet = true;
+          }
+        }
+      }
 
       out.push({
         sheetName: sheet.name,
@@ -352,7 +458,7 @@ function parseMonthlySheet(
         categoryName,
         originName: originName || (block.currency === 'USD' ? 'BBVA' : 'MercadoPago'),
         currency: block.currency,
-        amountMinorUnits: toMinorUnits(amount),
+        amountMinorUnits: amountMinor,
         isCarryOver: carryOver,
       });
     }
@@ -391,7 +497,8 @@ function parseFixedSheet(sheet: RawSheetData, year: number): ParsedExcelFixedRow
 
     if (monthlyAmounts.length === 0) continue;
     const lowerName = name.toLowerCase();
-    const isLikelyUsd = lowerName.includes('claude') || lowerName.includes('chatgpt') || lowerName.includes('usd');
+    const isLikelyUsd =
+      lowerName.includes('claude') || lowerName.includes('chatgpt') || lowerName.includes('usd');
     result.push({
       sheetName: sheet.name,
       year,
@@ -411,7 +518,6 @@ function parseCardSheet(
   const currency: CurrencyCode =
     lowerSheet.includes('dolar') || lowerSheet.includes('usd') ? 'USD' : 'ARS';
 
-  // Buscar fila cabecera que contenga "Producto / Mes" o varias columnas mes/año
   let headerRowIdx = -1;
   let monthCols: { col: number; year: number; month: number }[] = [];
 
@@ -440,14 +546,20 @@ function parseCardSheet(
     const description = normalizeText(row[0]);
     if (isIgnoredRowLabel(description)) continue;
 
-    const installments: { year: number; month: number; amountMinorUnits: number }[] = [];
+    const rowColorHex = normalizeHexColor(sheet.cellColors?.[r]?.[0]);
+    const colorInfo = classifyCardRowColor(rowColorHex);
+
+    const installments: ParsedExcelCardPurchase['installments'] = [];
     for (const mc of monthCols) {
       const amount = parseAmountNumber(row[mc.col]);
       if (amount > 0) {
+        const cellHex = normalizeHexColor(sheet.cellColors?.[r]?.[mc.col]);
+        const isPaidByColor = classifyCardRowColor(cellHex).hint === 'paid_history';
         installments.push({
           year: mc.year,
           month: mc.month,
           amountMinorUnits: toMinorUnits(amount),
+          isPaidByColor,
         });
       }
     }
@@ -455,12 +567,15 @@ function parseCardSheet(
     if (installments.length === 0) continue;
     const total = installments.reduce((sum, i) => sum + i.amountMinorUnits, 0);
     purchases.push({
+      key: `${sheet.name}:${r}:${description}`,
       sheetName: sheet.name,
       description,
       currency,
       firstStatementYear: installments[0].year,
       firstStatementMonth: installments[0].month,
       totalAmountMinorUnits: total,
+      rowColorHex,
+      colorHint: colorInfo.hint,
       installments,
     });
   }

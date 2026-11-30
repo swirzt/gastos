@@ -102,4 +102,74 @@ describe('excel-import parser', () => {
     expect(usd?.firstStatementMonth).toBe(7);
     expect(usd?.totalAmountMinorUnits).toBe(12343);
   });
+
+  it('eliminates chained USD carry-overs (Restante Junio & Dolares Banco) so final USD balance is exact', () => {
+    const analysis = analyzeExcelWorkbook([
+      {
+        name: 'Junio 2025',
+        rows: [
+          ['Dia', 'Nombre', 'Categoría', 'Debe', 'Haber', 'Origen', null, null, null, 'Dia', 'Nombre', 'Categoría', 'Debe', 'Haber', 'Origen'],
+          [45810, 'Gasto', 'Comida', null, 1000, 'MercadoPago', null, null, null, 45810, 'Sobrante Dolar', 'Ingreso', 76.57, null, 'BBVA'],
+          [45811, 'Gasto2', 'Comida', null, 500, 'MercadoPago', null, null, null, 45811, 'Compra', 'Ingreso', 125.25, null, 'BBVA'],
+          [45812, 'Gasto3', 'Comida', null, 500, 'MercadoPago', null, null, null, 45812, 'Pago', 'Tarjeta Credito', null, 76.57, 'BBVA'],
+        ],
+      },
+      {
+        name: 'Julio 2025',
+        rows: [
+          ['Dia', 'Nombre', 'Categoría', 'Debe', 'Haber', 'Origen', null, null, null, 'Dia', 'Nombre', 'Categoría', 'Debe', 'Haber', 'Origen'],
+          [45840, 'Restante Efectivo', 'Ingreso', 100, null, 'Efectivo', null, null, null, 45840, 'Restante Junio', 'Ingreso', 125.25, null, 'BBVA'],
+          [45841, 'Super', 'Comida', null, 100, 'MercadoPago', null, null, null, 45841, 'Pago TC', 'Tarjeta Credito', null, 125.25, 'BBVA'],
+        ],
+      },
+      {
+        name: 'Abril 2026',
+        rows: [
+          ['Dia', 'Nombre', 'Categoría', 'Debe', 'Haber', 'Origen', null, null, null, 'Dia', 'Nombre', 'Categoría', 'Debe', 'Haber', 'Origen'],
+          [46113, 'Restante Efectivo', 'Ingreso', 100, null, 'Efectivo', null, null, null, 46113, 'Dolares Banco', 'Ingreso', 560, null, 'BBVA'],
+          [46114, 'Super', 'Comida', null, 100, 'MercadoPago', null, null, null, 46114, 'Tarjeta BBVA', 'Tarjeta Credito', null, 389.76, 'BBVA'],
+        ],
+      },
+      {
+        name: 'Mayo 2026',
+        rows: [
+          ['Dia', 'Nombre', 'Categoría', 'Debe', 'Haber', 'Origen', null, null, null, 'Dia', 'Nombre', 'Categoría', 'Debe', 'Haber', 'Origen'],
+          [46143, 'Restante Efectivo', 'Ingreso', 100, null, 'Efectivo', null, null, null, 46143, 'Dolares Banco', 'Ingreso', 170.24, null, 'BBVA'],
+          [46144, 'Super', 'Comida', null, 100, 'MercadoPago', null, null, null, 46144, 'Pago TC', 'Tarjeta Credito', null, 170.24, 'BBVA'],
+        ],
+      },
+    ]);
+
+    const nonCarryUsd = analysis.transactions.filter((t) => t.currency === 'USD' && !t.isCarryOver);
+    const usdNet = nonCarryUsd.reduce(
+      (sum, t) => sum + (t.type === 'in' ? t.amountMinorUnits : -t.amountMinorUnits),
+      0,
+    );
+    expect(usdNet).toBe(0);
+  });
+
+  it('classifies Deudas Tarjeta rows by fill color (yellow=MP, orange=BBVA, green=paid)', () => {
+    const analysis = analyzeExcelWorkbook([
+      {
+        name: 'TABLA JUN 2024 - JUL 2028',
+        rows: [
+          ['Producto / Mes', 'octubre 2026', 'noviembre 2026', 'diciembre 2026'],
+          ['Lavarropas', 176992, 176992, 176992],
+          ['Comics DC', 28933, 28933, 28933],
+        ],
+        cellColors: [
+          [null, null, null, null],
+          ['FFFF00', '00FF00', 'FFFF00', 'FFFF00'],
+          ['FF9900', '00FF00', 'FF9900', 'FF9900'],
+        ],
+      },
+    ]);
+
+    const lav = analysis.cardPurchases.find((p) => p.description === 'Lavarropas');
+    const dc = analysis.cardPurchases.find((p) => p.description === 'Comics DC');
+    expect(lav?.colorHint).toBe('mercadopago');
+    expect(lav?.installments[0].isPaidByColor).toBe(true);
+    expect(lav?.installments[1].isPaidByColor).toBe(false);
+    expect(dc?.colorHint).toBe('bbva');
+  });
 });
