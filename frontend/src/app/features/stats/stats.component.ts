@@ -109,20 +109,20 @@ interface DonutSegment {
 
       <!-- KPIs del Mes -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-        <div class="m3-card p-3.5">
+        <div class="m3-card kpi-card p-3.5">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
             {{ mode() === 'net' ? 'Ingresos reales' : 'Ingresos brutos' }}
           </div>
-          <div class="mt-1 text-base md:text-lg font-bold" style="color: var(--m3-positive-fg)">
+          <div class="mt-1 kpi-money font-bold" style="color: var(--m3-positive-fg)">
             <app-money [minorUnits]="currentMonthPoint().inMinorUnits" [currency]="currency()" />
           </div>
         </div>
 
-        <div class="m3-card p-3.5">
+        <div class="m3-card kpi-card p-3.5">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
             {{ mode() === 'net' ? 'Consumo neto' : 'Salidas brutas' }}
           </div>
-          <div class="mt-1 text-base md:text-lg font-bold" style="color: var(--m3-negative-fg)">
+          <div class="mt-1 kpi-money font-bold" style="color: var(--m3-negative-fg)">
             <app-money [minorUnits]="breakdown().activeTotal" [currency]="currency()" />
           </div>
           @if (breakdown().reimbursedTotal > 0) {
@@ -132,12 +132,12 @@ interface DonutSegment {
           }
         </div>
 
-        <div class="m3-card p-3.5">
+        <div class="m3-card kpi-card p-3.5">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
             Balance del mes
           </div>
           <div
-            class="mt-1 text-base md:text-lg font-bold"
+            class="mt-1 kpi-money font-bold"
             [style.color]="currentMonthPoint().balanceMinorUnits >= 0 ? 'var(--m3-positive-fg)' : 'var(--m3-negative-fg)'"
           >
             <app-money

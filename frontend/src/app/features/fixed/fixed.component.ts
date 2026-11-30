@@ -129,12 +129,12 @@ interface ChecklistRow {
         </div>
 
         <!-- KPIs del Mes -->
-        <div class="grid grid-cols-3 gap-2.5">
-          <div class="m3-card p-3.5">
+        <div class="grid grid-cols-3 gap-2">
+          <div class="m3-card kpi-card p-3">
             <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
               Total mes (ARS)
             </div>
-            <div class="mt-1 text-base font-bold">
+            <div class="mt-1 kpi-money font-bold">
               <app-money [minorUnits]="monthSummary().totalArs" currency="ARS" />
             </div>
             @if (monthSummary().totalUsd > 0) {

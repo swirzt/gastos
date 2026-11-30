@@ -34,7 +34,7 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
     <!-- DINERO ACTUAL: 1. Efectivo -> 2. Digital Pesos -> 3. USD (siempre digital) -->
     <section class="flex flex-col gap-3" aria-label="Dinero actual disponible">
       <!-- 1. EFECTIVO -->
-      <div class="rounded-[24px] p-5" style="background: var(--m3-cash-bg); color: var(--m3-cash-fg)">
+      <div class="hero-card rounded-[24px] p-5" style="background: var(--m3-cash-bg); color: var(--m3-cash-fg)">
         <div class="flex items-center justify-between mb-2">
           <span class="inline-flex items-center gap-2 text-sm font-semibold">
             <app-icon name="cash" [size]="18" />
@@ -47,13 +47,13 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
             Billetera física
           </span>
         </div>
-        <div class="text-3xl font-bold tracking-tight">
+        <div class="hero-money font-bold">
           <app-money [minorUnits]="store.cashBalanceArs()" currency="ARS" />
         </div>
       </div>
 
       <!-- 2. DIGITAL PESOS -->
-      <div class="rounded-[24px] p-5" style="background: var(--m3-digital-bg); color: var(--m3-digital-fg)">
+      <div class="hero-card rounded-[24px] p-5" style="background: var(--m3-digital-bg); color: var(--m3-digital-fg)">
         <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
           <span class="inline-flex items-center gap-2 text-sm font-semibold">
             <app-icon name="card" [size]="18" />
@@ -72,7 +72,7 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
           </a>
         </div>
 
-        <div class="text-3xl font-bold tracking-tight">
+        <div class="hero-money font-bold">
           <app-money [minorUnits]="store.digitalBalanceArs()" currency="ARS" />
         </div>
 
@@ -102,7 +102,7 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
       </div>
 
       <!-- 3. USD (SOLO DIGITAL) -->
-      <div class="rounded-[24px] p-5" style="background: var(--m3-usd-bg); color: var(--m3-usd-fg)">
+      <div class="hero-card rounded-[24px] p-5" style="background: var(--m3-usd-bg); color: var(--m3-usd-fg)">
         <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
           <span class="inline-flex items-center gap-2 text-sm font-semibold">
             <app-icon name="dollar" [size]="18" />
@@ -124,7 +124,7 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
           </button>
         </div>
 
-        <div class="text-3xl font-bold tracking-tight">
+        <div class="hero-money font-bold">
           <app-money [minorUnits]="store.usdBalance()" currency="USD" />
         </div>
 
@@ -202,23 +202,23 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
           Hacer arqueo
         </a>
       </div>
-      <div class="grid grid-cols-3 gap-2.5">
-        <div class="m3-card p-3.5">
+      <div class="grid grid-cols-3 gap-2">
+        <div class="m3-card kpi-card p-3">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">Ingresos</div>
-          <div class="mt-1 text-base font-bold" style="color: var(--m3-positive-fg)">
+          <div class="mt-1 kpi-money font-bold" style="color: var(--m3-positive-fg)">
             <app-money [minorUnits]="monthSummary().inArs" currency="ARS" />
           </div>
         </div>
-        <div class="m3-card p-3.5">
+        <div class="m3-card kpi-card p-3">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">Salidas</div>
-          <div class="mt-1 text-base font-bold" style="color: var(--m3-negative-fg)">
+          <div class="mt-1 kpi-money font-bold" style="color: var(--m3-negative-fg)">
             <app-money [minorUnits]="monthSummary().outArs" currency="ARS" />
           </div>
         </div>
-        <div class="m3-card p-3.5">
+        <div class="m3-card kpi-card p-3">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">Balance</div>
           <div
-            class="mt-1 text-base font-bold"
+            class="mt-1 kpi-money font-bold"
             [style.color]="monthSummary().netArs >= 0 ? 'var(--m3-positive-fg)' : 'var(--m3-negative-fg)'"
           >
             <app-money [minorUnits]="monthSummary().netArs" currency="ARS" [showSign]="true" />

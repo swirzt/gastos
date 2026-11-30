@@ -49,23 +49,23 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
       </div>
 
       <!-- Month Totals -->
-      <div class="grid grid-cols-3 gap-2.5">
-        <div class="m3-card p-3">
+      <div class="grid grid-cols-3 gap-2">
+        <div class="m3-card kpi-card p-3">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">Ingresos ARS</div>
-          <div class="mt-0.5 text-sm font-bold" style="color: var(--m3-positive-fg)">
+          <div class="mt-0.5 kpi-money font-bold" style="color: var(--m3-positive-fg)">
             <app-money [minorUnits]="monthSummary().inArs" currency="ARS" />
           </div>
         </div>
-        <div class="m3-card p-3">
+        <div class="m3-card kpi-card p-3">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">Salidas ARS</div>
-          <div class="mt-0.5 text-sm font-bold" style="color: var(--m3-negative-fg)">
+          <div class="mt-0.5 kpi-money font-bold" style="color: var(--m3-negative-fg)">
             <app-money [minorUnits]="monthSummary().outArs" currency="ARS" />
           </div>
         </div>
-        <div class="m3-card p-3">
+        <div class="m3-card kpi-card p-3">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">Balance ARS</div>
           <div
-            class="mt-0.5 text-sm font-bold"
+            class="mt-0.5 kpi-money font-bold"
             [style.color]="monthSummary().netArs >= 0 ? 'var(--m3-positive-fg)' : 'var(--m3-negative-fg)'"
           >
             <app-money [minorUnits]="monthSummary().netArs" currency="ARS" [showSign]="true" />
