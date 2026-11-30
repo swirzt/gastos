@@ -84,16 +84,16 @@ gastos/
 ### Frontend (funciona 100% offline con IndexedDB)
 ```bash
 cd frontend
-npm install
-npm start
+pnpm install
+pnpm start
 # http://localhost:4200
 ```
 
 ### Tests y build de producción (Frontend)
 ```bash
 cd frontend
-npm test -- --watch=false
-npm run build
+pnpm test --watch=false
+pnpm run build
 ```
 
 ### Backend (.NET 10 + PostgreSQL)
