@@ -40,14 +40,34 @@ export interface Category extends BaseEntity {
   archived: boolean;
 }
 
+export interface CreditCardStatementDates {
+  closingDay: number;
+  dueDay: number;
+}
+
 export interface CreditCard extends BaseEntity {
   name: string;
   color: string;
   closingDay: number;
   dueDay: number;
+  /** Overrides opcionales por mes ('YYYY-MM') para cierres y vencimientos variables. */
+  statementDateOverrides?: Record<string, CreditCardStatementDates>;
   supportsArs: boolean;
   supportsUsd: boolean;
   archived: boolean;
+}
+
+export function getCardDatesForMonth(
+  card: CreditCard,
+  year: number,
+  month1To12: number,
+): { closingDay: number; dueDay: number; isOverride: boolean } {
+  const key = `${year}-${String(month1To12).padStart(2, '0')}`;
+  const ov = card.statementDateOverrides?.[key];
+  if (ov) {
+    return { closingDay: ov.closingDay, dueDay: ov.dueDay, isOverride: true };
+  }
+  return { closingDay: card.closingDay, dueDay: card.dueDay, isOverride: false };
 }
 
 export interface Transaction extends BaseEntity {

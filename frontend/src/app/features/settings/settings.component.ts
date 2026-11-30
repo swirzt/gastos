@@ -225,7 +225,21 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
       <!-- TAB 3: CREDIT CARDS -->
       @if (activeTab() === 'cards') {
         <div class="m3-card p-4 space-y-3">
-          <h2 class="text-sm font-bold">Nueva tarjeta de crédito</h2>
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold">
+              {{ editingCardId() ? 'Editar tarjeta de crédito' : 'Nueva tarjeta de crédito' }}
+            </h2>
+            @if (editingCardId()) {
+              <button
+                type="button"
+                (click)="cancelEditCard()"
+                class="text-xs font-semibold bg-transparent border-0 cursor-pointer"
+                style="color: var(--m3-on-surface-var)"
+              >
+                Cancelar
+              </button>
+            }
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
             <input
               type="text"
@@ -235,28 +249,36 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               class="sm:col-span-2 rounded-2xl px-3.5 py-2 text-sm outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
             />
-            <input
-              type="number"
-              min="1"
-              max="31"
-              [ngModel]="newCardClosing()"
-              (ngModelChange)="newCardClosing.set(+$event)"
-              placeholder="Día cierre"
-              title="Día de cierre"
-              class="rounded-2xl px-3 py-2 text-sm outline-none"
-              style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
-            />
-            <input
-              type="number"
-              min="1"
-              max="31"
-              [ngModel]="newCardDue()"
-              (ngModelChange)="newCardDue.set(+$event)"
-              placeholder="Día venc."
-              title="Día de vencimiento"
-              class="rounded-2xl px-3 py-2 text-sm outline-none"
-              style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
-            />
+            <div>
+              <label class="mb-0.5 block text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                Cierre habitual (día)
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="31"
+                [ngModel]="newCardClosing()"
+                (ngModelChange)="newCardClosing.set(+$event)"
+                placeholder="Día cierre"
+                class="w-full rounded-2xl px-3 py-2 text-sm outline-none"
+                style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+              />
+            </div>
+            <div>
+              <label class="mb-0.5 block text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                Vencimiento habitual
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="31"
+                [ngModel]="newCardDue()"
+                (ngModelChange)="newCardDue.set(+$event)"
+                placeholder="Día venc."
+                class="w-full rounded-2xl px-3 py-2 text-sm outline-none"
+                style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+              />
+            </div>
           </div>
           <div class="flex items-center justify-between">
             <div class="flex gap-1.5 flex-wrap">
@@ -278,33 +300,43 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               class="rounded-full px-4 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
               style="background: var(--m3-primary); color: var(--m3-primary-fg)"
             >
-              + Agregar
+              {{ editingCardId() ? 'Guardar cambios' : '+ Agregar' }}
             </button>
           </div>
         </div>
 
         <div class="m3-card divide-y" style="border-color: var(--m3-outline)">
           @for (card of store.creditCards(); track card.id) {
-            <div class="flex items-center justify-between px-4 py-3">
-              <div class="flex items-center gap-3">
-                <span class="h-3.5 w-3.5 rounded-full" [style.background]="card.color"></span>
-                <div>
-                  <div class="text-sm font-semibold" [class.line-through]="card.archived" [class.opacity-50]="card.archived">
+            <div class="flex items-center justify-between gap-2 px-4 py-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="h-3.5 w-3.5 rounded-full shrink-0" [style.background]="card.color"></span>
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold truncate" [class.line-through]="card.archived" [class.opacity-50]="card.archived">
                     {{ card.name }}
                   </div>
                   <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
-                    Cierre día {{ card.closingDay }} · Vencimiento día {{ card.dueDay }}
+                    Cierre habitual día {{ card.closingDay }} · Vencimiento día {{ card.dueDay }}
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                (click)="store.toggleArchiveCreditCard(card.id)"
-                class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer"
-                style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
-              >
-                {{ card.archived ? 'Restaurar' : 'Archivar' }}
-              </button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  (click)="startEditCard(card.id)"
+                  class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer"
+                  style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+                >
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  (click)="store.toggleArchiveCreditCard(card.id)"
+                  class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer"
+                  style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                >
+                  {{ card.archived ? 'Restaurar' : 'Archivar' }}
+                </button>
+              </div>
             </div>
           }
         </div>
@@ -656,6 +688,7 @@ export class SettingsComponent {
   readonly newOriginColor = signal(PASTEL_SWATCHES[3]);
 
   // Card form
+  readonly editingCardId = signal<string | null>(null);
   readonly newCardName = signal('');
   readonly newCardClosing = signal(28);
   readonly newCardDue = signal(10);
@@ -699,9 +732,28 @@ export class SettingsComponent {
     this.snack.open('Origen agregado', 'OK', { duration: 1800 });
   }
 
+  startEditCard(cardId: string): void {
+    const card = this.store.creditCardsMap().get(cardId);
+    if (!card) return;
+    this.editingCardId.set(card.id);
+    this.newCardName.set(card.name);
+    this.newCardClosing.set(card.closingDay);
+    this.newCardDue.set(card.dueDay);
+    this.newCardColor.set(card.color);
+  }
+
+  cancelEditCard(): void {
+    this.editingCardId.set(null);
+    this.newCardName.set('');
+    this.newCardClosing.set(28);
+    this.newCardDue.set(10);
+  }
+
   async addCard(): Promise<void> {
     if (!this.newCardName().trim()) return;
+    const isEdit = Boolean(this.editingCardId());
     await this.store.saveCreditCard({
+      id: this.editingCardId() ?? undefined,
       name: this.newCardName(),
       color: this.newCardColor(),
       closingDay: this.newCardClosing(),
@@ -709,8 +761,8 @@ export class SettingsComponent {
       supportsArs: true,
       supportsUsd: true,
     });
-    this.newCardName.set('');
-    this.snack.open('Tarjeta agregada', 'OK', { duration: 1800 });
+    this.cancelEditCard();
+    this.snack.open(isEdit ? 'Tarjeta actualizada' : 'Tarjeta agregada', 'OK', { duration: 1800 });
   }
 
   async setPreferredDollar(rateType: ExchangeRateType): Promise<void> {

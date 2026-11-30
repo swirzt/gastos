@@ -764,6 +764,7 @@ export class FinanceStoreService {
       color: input.color,
       closingDay: Math.min(31, Math.max(1, input.closingDay)),
       dueDay: Math.min(31, Math.max(1, input.dueDay)),
+      statementDateOverrides: existing?.statementDateOverrides,
       supportsArs: input.supportsArs,
       supportsUsd: input.supportsUsd,
       archived: existing?.archived ?? false,
@@ -776,6 +777,40 @@ export class FinanceStoreService {
       await this.enqueueMutation('creditCard', record.id, 'upsert', record);
     });
     return record;
+  }
+
+  async saveCardStatementDates(
+    cardId: string,
+    year: number,
+    month: number,
+    closingDay: number,
+    dueDay: number,
+    applyAsDefault = false,
+  ): Promise<void> {
+    const existing = await db.creditCards.get(cardId);
+    if (!existing) return;
+    const safeClosing = Math.min(31, Math.max(1, Math.floor(closingDay)));
+    const safeDue = Math.min(31, Math.max(1, Math.floor(dueDay)));
+    const key = `${year}-${String(month).padStart(2, '0')}`;
+    const nextOverrides = { ...(existing.statementDateOverrides ?? {}) };
+
+    if (applyAsDefault) {
+      delete nextOverrides[key];
+    } else {
+      nextOverrides[key] = { closingDay: safeClosing, dueDay: safeDue };
+    }
+
+    const updated: CreditCard = {
+      ...existing,
+      closingDay: applyAsDefault ? safeClosing : existing.closingDay,
+      dueDay: applyAsDefault ? safeDue : existing.dueDay,
+      statementDateOverrides: nextOverrides,
+      updatedAtUtc: new Date().toISOString(),
+    };
+    await db.transaction('rw', [db.creditCards, db.syncOutbox], async () => {
+      await db.creditCards.put(updated);
+      await this.enqueueMutation('creditCard', cardId, 'upsert', updated);
+    });
   }
 
   async toggleArchiveCreditCard(id: string): Promise<void> {
@@ -1543,8 +1578,7 @@ export class FinanceStoreService {
   async importExcelData(params: {
     transactions: ParsedExcelTransaction[];
     fixedRows: ParsedExcelFixedRow[];
-    cardPurchases: ParsedExcelCardPurchase[];
-    targetCardId: string;
+    cardPurchases: (ParsedExcelCardPurchase & { targetCardId: string })[];
     markPastInstallmentsPaid: boolean;
   }): Promise<{
     importedTransactions: number;
@@ -1721,12 +1755,12 @@ export class FinanceStoreService {
 
     // 3. Compras en tarjeta y cuotas
     for (const raw of params.cardPurchases) {
-      if (!params.targetCardId) continue;
+      if (!raw.targetCardId) continue;
       const purchaseId = generateId();
       newPurchases.push({
         id: purchaseId,
         userId: LOCAL_USER_ID,
-        creditCardId: params.targetCardId,
+        creditCardId: raw.targetCardId,
         description: raw.description,
         categoryId: null,
         currency: raw.currency,
@@ -1744,8 +1778,9 @@ export class FinanceStoreService {
 
       raw.installments.forEach((inst, idx) => {
         const isPast =
-          params.markPastInstallmentsPaid &&
-          (inst.year < currYear || (inst.year === currYear && inst.month < currMonth));
+          inst.isPaidByColor ||
+          (params.markPastInstallmentsPaid &&
+            (inst.year < currYear || (inst.year === currYear && inst.month < currMonth)));
         newInstallments.push({
           id: generateId(),
           userId: LOCAL_USER_ID,

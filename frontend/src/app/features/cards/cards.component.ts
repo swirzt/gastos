@@ -4,8 +4,10 @@ import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { RouterLink } from '@angular/router';
 import {
   type CardPurchase,
+  type CreditCard,
   formatMonthLabel,
   formatShortMonthYear,
+  getCardDatesForMonth,
 } from '../../core/models/finance.models';
 import { ExchangeRateService } from '../../core/services/exchange-rate.service';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
@@ -276,9 +278,26 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                           </span>
                         }
                       </div>
-                      <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
-                        Cierre día {{ stmt.card.closingDay }} · Vence día {{ stmt.card.dueDay }}
-                      </div>
+                      <button
+                        type="button"
+                        (click)="openEditCardDates(stmt.card)"
+                        class="mt-0.5 inline-flex items-center gap-1 text-[11px] bg-transparent border-0 cursor-pointer p-0 hover:underline"
+                        style="color: var(--m3-on-surface-var)"
+                        title="Editar cierre y vencimiento de este mes"
+                      >
+                        <span>
+                          Cierre día {{ cardDates(stmt.card).closingDay }} · Vence día {{ cardDates(stmt.card).dueDay }}
+                        </span>
+                        @if (cardDates(stmt.card).isOverride) {
+                          <span
+                            class="rounded-full px-1.5 py-0.2 text-[9px] font-bold"
+                            style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+                          >
+                            mes
+                          </span>
+                        }
+                        <app-icon name="edit" [size]="11" />
+                      </button>
                     </div>
                   </div>
 
@@ -298,6 +317,76 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                     }
                   </div>
                 </div>
+
+                <!-- Editor rápido de cierre y vencimiento variable -->
+                @if (editingDatesCardId() === stmt.card.id) {
+                  <div
+                    class="px-4 py-3 space-y-2.5 text-xs"
+                    style="background: var(--m3-surface-low); border-bottom: 1px solid var(--m3-outline)"
+                  >
+                    <div class="flex items-center justify-between">
+                      <span class="font-bold">
+                        Fechas de cierre y vencimiento ({{ selectedMonthLabel() }})
+                      </span>
+                      <button
+                        type="button"
+                        (click)="editingDatesCardId.set(null)"
+                        class="text-[11px] font-semibold bg-transparent border-0 cursor-pointer"
+                        style="color: var(--m3-on-surface-var)"
+                      >
+                        Cerrar
+                      </button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="mb-1 block text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                          Día de cierre (1-31)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="31"
+                          [ngModel]="editClosingDay()"
+                          (ngModelChange)="editClosingDay.set(+$event)"
+                          class="w-full rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums outline-none"
+                          style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                        />
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                          Día de vencimiento (1-31)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="31"
+                          [ngModel]="editDueDay()"
+                          (ngModelChange)="editDueDay.set(+$event)"
+                          class="w-full rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums outline-none"
+                          style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                        />
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        (click)="saveCardDates(stmt.card.id, false)"
+                        class="rounded-full px-3.5 py-1.5 text-[11px] font-bold border-0 cursor-pointer"
+                        style="background: var(--m3-primary); color: var(--m3-primary-fg)"
+                      >
+                        Guardar solo para {{ selectedMonthLabel() }}
+                      </button>
+                      <button
+                        type="button"
+                        (click)="saveCardDates(stmt.card.id, true)"
+                        class="rounded-full px-3.5 py-1.5 text-[11px] font-bold border-0 cursor-pointer"
+                        style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                      >
+                        Actualizar habitual
+                      </button>
+                    </div>
+                  </div>
+                }
 
                 <!-- Lista de ítems del resumen -->
                 @if (!stmt.hasItems) {
@@ -736,6 +825,10 @@ export class CardsComponent {
   readonly purchaseSearch = signal<string>('');
   readonly purchaseCardFilter = signal<string>('');
 
+  readonly editingDatesCardId = signal<string | null>(null);
+  readonly editClosingDay = signal<number>(28);
+  readonly editDueDay = signal<number>(10);
+
   readonly dollarRate = computed(() => this.store.effectiveDollarRate());
 
   readonly selectedMonthLabel = computed(() =>
@@ -934,5 +1027,32 @@ export class CardsComponent {
         defaultStatus: line.status,
       },
     });
+  }
+
+  cardDates(card: CreditCard): { closingDay: number; dueDay: number; isOverride: boolean } {
+    return getCardDatesForMonth(card, this.selectedYear(), this.selectedMonth());
+  }
+
+  openEditCardDates(card: CreditCard): void {
+    if (this.editingDatesCardId() === card.id) {
+      this.editingDatesCardId.set(null);
+      return;
+    }
+    const d = this.cardDates(card);
+    this.editingDatesCardId.set(card.id);
+    this.editClosingDay.set(d.closingDay);
+    this.editDueDay.set(d.dueDay);
+  }
+
+  async saveCardDates(cardId: string, applyAsDefault: boolean): Promise<void> {
+    await this.store.saveCardStatementDates(
+      cardId,
+      this.selectedYear(),
+      this.selectedMonth(),
+      this.editClosingDay(),
+      this.editDueDay(),
+      applyAsDefault,
+    );
+    this.editingDatesCardId.set(null);
   }
 }
