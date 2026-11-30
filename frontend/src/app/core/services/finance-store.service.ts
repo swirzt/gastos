@@ -46,6 +46,8 @@ import {
 import { computeOwedToMeItems } from '../utils/phase3-calculations';
 import { ExchangeRateService } from './exchange-rate.service';
 
+export const LEGACY_CARD_SENTINEL = '__CREATE_LEGACY__';
+
 export interface SaveTransactionInput {
   id?: string;
   date: string;
@@ -1754,13 +1756,54 @@ export class FinanceStoreService {
     }
 
     // 3. Compras en tarjeta y cuotas
+    let legacyCard: CreditCard | null = null;
+    const ensureLegacyCard = async (): Promise<CreditCard> => {
+      if (legacyCard) return legacyCard;
+      const existingCards = await db.creditCards.toArray();
+      const found = existingCards.find(
+        (c) => !c.deletedAtUtc && c.name.toLowerCase() === 'tarjeta histórica (legacy)',
+      );
+      if (found) {
+        legacyCard = found;
+        return found;
+      }
+      legacyCard = {
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        name: 'Tarjeta Histórica (Legacy)',
+        color: '#6B7280',
+        closingDay: 28,
+        dueDay: 10,
+        supportsArs: true,
+        supportsUsd: true,
+        archived: true,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+      return legacyCard;
+    };
+
+    let createdLegacyCard: CreditCard | null = null;
     for (const raw of params.cardPurchases) {
       if (!raw.targetCardId) continue;
+      let resolvedCardId = raw.targetCardId;
+      if (resolvedCardId === LEGACY_CARD_SENTINEL) {
+        const existedBefore = Boolean(
+          (await db.creditCards.toArray()).some(
+            (c) => !c.deletedAtUtc && c.name.toLowerCase() === 'tarjeta histórica (legacy)',
+          ),
+        );
+        const leg = await ensureLegacyCard();
+        resolvedCardId = leg.id;
+        if (!existedBefore) createdLegacyCard = leg;
+      }
+
       const purchaseId = generateId();
       newPurchases.push({
         id: purchaseId,
         userId: LOCAL_USER_ID,
-        creditCardId: raw.targetCardId,
+        creditCardId: resolvedCardId,
         description: raw.description,
         categoryId: null,
         currency: raw.currency,
@@ -1803,6 +1846,7 @@ export class FinanceStoreService {
       [
         db.categories,
         db.origins,
+        db.creditCards,
         db.transactions,
         db.fixedExpenses,
         db.fixedEntries,
@@ -1811,6 +1855,10 @@ export class FinanceStoreService {
         db.syncOutbox,
       ],
       async () => {
+        if (createdLegacyCard) {
+          await db.creditCards.put(createdLegacyCard);
+          await this.enqueueMutation('creditCard', createdLegacyCard.id, 'upsert', createdLegacyCard);
+        }
         if (newCats.length) {
           await db.categories.bulkPut(newCats);
           for (const c of newCats) await this.enqueueMutation('category', c.id, 'upsert', c);

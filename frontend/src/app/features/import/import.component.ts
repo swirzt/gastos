@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { RouterLink } from '@angular/router';
-import { FinanceStoreService } from '../../core/services/finance-store.service';
+import { FinanceStoreService, LEGACY_CARD_SENTINEL } from '../../core/services/finance-store.service';
 import {
   analyzeExcelWorkbook,
   type CardColorHint,
@@ -336,6 +336,7 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
                         @for (card of store.activeCreditCards(); track card.id) {
                           <option [value]="card.id">{{ card.name }}</option>
                         }
+                        <option [value]="legacyCardSentinel">Tarjeta Histórica (Legacy)</option>
                       </select>
                     </div>
                   }
@@ -407,6 +408,7 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
                         @for (card of store.activeCreditCards(); track card.id) {
                           <option [value]="card.id">{{ card.name }}</option>
                         }
+                        <option [value]="legacyCardSentinel">Tarjeta Histórica (Legacy)</option>
                       </select>
                     </div>
                   }
@@ -464,6 +466,7 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
 export class ImportComponent {
   readonly store = inject(FinanceStoreService);
   private readonly snack = inject(MatSnackBar);
+  readonly legacyCardSentinel = LEGACY_CARD_SENTINEL;
 
   readonly fileName = signal<string>('');
   readonly parseError = signal<string | null>(null);
@@ -690,13 +693,12 @@ export class ImportComponent {
     const cards = this.store.activeCreditCards();
     const mpCard = cards.find((c) => c.name.toLowerCase().includes('mercado') || c.name.toLowerCase().includes('mp'));
     const bbvaCard = cards.find((c) => c.name.toLowerCase().includes('bbva'));
-    const fallback = cards[0]?.id ?? '';
 
     const map: Record<string, string> = {};
     for (const c of analyzed.detectedCardColors) {
       if (c.hint === 'mercadopago' && mpCard) map[c.hex] = mpCard.id;
       else if (c.hint === 'bbva' && bbvaCard) map[c.hex] = bbvaCard.id;
-      else map[c.hex] = bbvaCard?.id ?? fallback;
+      else map[c.hex] = LEGACY_CARD_SENTINEL;
     }
     this.colorToCardId.set(map);
   }

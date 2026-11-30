@@ -732,8 +732,12 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
             style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
           >
             <option value="">Todas las tarjetas</option>
-            @for (card of store.activeCreditCards(); track card.id) {
-              <option [value]="card.id">{{ card.name }}</option>
+            @for (card of store.creditCards(); track card.id) {
+              @if (!card.deletedAtUtc) {
+                <option [value]="card.id">
+                  {{ card.name }}{{ card.archived ? ' (archivada)' : '' }}
+                </option>
+              }
             }
           </select>
         </div>
@@ -851,7 +855,8 @@ export class CardsComponent {
     const fixedEntries = this.store.activeFixedEntries();
 
     return this.store
-      .activeCreditCards()
+      .creditCards()
+      .filter((c) => !c.deletedAtUtc)
       .map((card) =>
         computeCardStatement(
           card,
@@ -862,9 +867,10 @@ export class CardsComponent {
           fixedExpenses,
           fixedEntries,
           rate,
-          true,
+          !card.archived,
         ),
-      );
+      )
+      .filter((stmt) => !stmt.card.archived || stmt.hasItems);
   });
 
   readonly consolidatedMonth = computed(() => {
