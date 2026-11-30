@@ -5,6 +5,12 @@ export type TransactionType = 'in' | 'out' | 'transfer' | 'exchange';
 export type ExchangeRateType = 'oficial' | 'bolsa' | 'tarjeta' | 'blue' | 'cripto';
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+export type CardInstallmentStatus = 'pending' | 'paid';
+export type FixedFrequency = 'monthly' | 'annual';
+export type FixedPaymentMode = 'direct' | 'credit_card';
+export type FixedEntryStatus = 'paid' | 'pending' | 'na';
+export type ExpenseGroupStatus = 'open' | 'settled';
+
 export interface BaseEntity {
   id: string;
   userId: string;
@@ -34,14 +40,34 @@ export interface Category extends BaseEntity {
   archived: boolean;
 }
 
+export interface CreditCardStatementDates {
+  closingDay: number;
+  dueDay: number;
+}
+
 export interface CreditCard extends BaseEntity {
   name: string;
   color: string;
   closingDay: number;
   dueDay: number;
+  /** Overrides opcionales por mes ('YYYY-MM') para cierres y vencimientos variables. */
+  statementDateOverrides?: Record<string, CreditCardStatementDates>;
   supportsArs: boolean;
   supportsUsd: boolean;
   archived: boolean;
+}
+
+export function getCardDatesForMonth(
+  card: CreditCard,
+  year: number,
+  month1To12: number,
+): { closingDay: number; dueDay: number; isOverride: boolean } {
+  const key = `${year}-${String(month1To12).padStart(2, '0')}`;
+  const ov = card.statementDateOverrides?.[key];
+  if (ov) {
+    return { closingDay: ov.closingDay, dueDay: ov.dueDay, isOverride: true };
+  }
+  return { closingDay: card.closingDay, dueDay: card.dueDay, isOverride: false };
 }
 
 export interface Transaction extends BaseEntity {
@@ -97,10 +123,97 @@ export interface AppPreferences {
   updatedAtUtc: string;
 }
 
+export interface CardPurchase extends BaseEntity {
+  creditCardId: string;
+  description: string;
+  categoryId: string | null;
+  currency: CurrencyCode;
+  totalAmountMinorUnits: number;
+  installmentsCount: number;
+  firstStatementYear: number;
+  firstStatementMonth: number;
+  isReimbursable: boolean;
+  groupId: string | null;
+  notes: string | null;
+}
+
+export interface CardInstallment extends BaseEntity {
+  purchaseId: string;
+  statementYear: number;
+  statementMonth: number;
+  installmentNumber: number;
+  amountMinorUnits: number;
+  status: CardInstallmentStatus;
+  paymentTransactionId: string | null;
+}
+
+export interface FixedGroup extends BaseEntity {
+  name: string;
+  color: string;
+  sortOrder: number;
+}
+
+export interface FixedExpense extends BaseEntity {
+  name: string;
+  groupId: string | null;
+  frequency: FixedFrequency;
+  currency: CurrencyCode;
+  paymentMode: FixedPaymentMode;
+  defaultCategoryId: string | null;
+  defaultOriginId: string | null;
+  creditCardId: string | null;
+  dueDay: number | null;
+  defaultAmountMinorUnits: number | null;
+  notes: string | null;
+  active: boolean;
+}
+
+export interface FixedEntry extends BaseEntity {
+  fixedExpenseId: string;
+  year: number;
+  /** 1..12 para mensuales, 0 para gastos anuales. */
+  month: number;
+  status: FixedEntryStatus;
+  amountMinorUnits: number | null;
+  linkedTransactionId: string | null;
+}
+
+export interface ExpenseGroup extends BaseEntity {
+  name: string;
+  /** YYYY-MM-DD */
+  date: string;
+  status: ExpenseGroupStatus;
+  expectedReimbursementMinorUnits: number | null;
+  notes: string | null;
+}
+
+export interface ReimbursementLink extends BaseEntity {
+  reimbursementTransactionId: string;
+  targetTransactionId: string | null;
+  targetCardInstallmentId: string | null;
+  targetGroupId: string | null;
+  allocatedAmountMinorUnits: number;
+  personName: string | null;
+}
+
+export type SyncEntityType =
+  | 'origin'
+  | 'category'
+  | 'creditCard'
+  | 'transaction'
+  | 'reconciliation'
+  | 'cardPurchase'
+  | 'cardInstallment'
+  | 'fixedGroup'
+  | 'fixedExpense'
+  | 'fixedEntry'
+  | 'expenseGroup'
+  | 'reimbursementLink';
+
 export interface SyncOutboxItem {
   id?: number;
   clientMutationId: string;
-  entityType: 'origin' | 'category' | 'creditCard' | 'transaction' | 'reconciliation';
+  entityType: SyncEntityType;
   entityId: string;
   operation: 'upsert' | 'delete';
   payloadJson: string;
@@ -115,6 +228,13 @@ export interface BackupPayload {
   creditCards: CreditCard[];
   transactions: Transaction[];
   reconciliations: Reconciliation[];
+  cardPurchases?: CardPurchase[];
+  cardInstallments?: CardInstallment[];
+  fixedGroups?: FixedGroup[];
+  fixedExpenses?: FixedExpense[];
+  fixedEntries?: FixedEntry[];
+  expenseGroups?: ExpenseGroup[];
+  reimbursementLinks?: ReimbursementLink[];
   preferences: AppPreferences | null;
 }
 
@@ -183,6 +303,26 @@ export function formatMonthLabel(year: number, month1To12: number): string {
     year: 'numeric',
   }).format(d);
   return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+export const SHORT_MONTH_NAMES = [
+  'Ene',
+  'Feb',
+  'Mar',
+  'Abr',
+  'May',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dic',
+] as const;
+
+export function formatShortMonthYear(year: number, month1To12: number): string {
+  const m = SHORT_MONTH_NAMES[month1To12 - 1] ?? String(month1To12);
+  return `${m} ${String(year).slice(-2)}`;
 }
 
 export function generateId(): string {

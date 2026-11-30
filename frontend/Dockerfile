@@ -1,9 +1,10 @@
 FROM node:24-alpine AS build
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
+RUN npm install -g pnpm@12.23.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
 COPY . .
-RUN npm run build
+RUN pnpm run build
 
 # Imagen Nginx sin privilegios de root (escucha en 8080)
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime

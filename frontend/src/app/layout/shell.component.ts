@@ -5,6 +5,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map, startWith } from 'rxjs';
 import { FinanceStoreService } from '../core/services/finance-store.service';
 import { PrivacyService } from '../core/services/privacy.service';
+import { SyncService } from '../core/services/sync.service';
 import { ThemeService } from '../core/services/theme.service';
 import { AppIconComponent } from '../shared/components/app-icon.component';
 import { TransactionFormSheetComponent } from '../shared/components/transaction-form-sheet.component';
@@ -71,13 +72,17 @@ interface NavItem {
 
         <div class="space-y-2 pt-4" style="border-top: 1px solid var(--m3-outline)">
           <div class="flex items-center justify-between px-2">
-            <span
-              class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
-              style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+            <button
+              type="button"
+              (click)="onSyncPillClick()"
+              class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold border-0 cursor-pointer"
+              [style.background]="syncPillBg()"
+              [style.color]="syncPillFg()"
+              [title]="sync.isAuthenticated() ? 'Sincronizar ahora' : 'Configurar servidor de respaldo'"
             >
-              <span class="h-1.5 w-1.5 rounded-full" style="background: var(--m3-positive-fg)"></span>
-              Guardado local
-            </span>
+              <span class="h-1.5 w-1.5 rounded-full" [style.background]="syncPillFg()"></span>
+              {{ sync.statusBadge().label }}
+            </button>
             <div class="flex items-center gap-1">
               <button
                 type="button"
@@ -114,13 +119,16 @@ interface NavItem {
             <div class="text-xs" style="color: var(--m3-on-surface-var)">{{ currentMonthLabel }}</div>
           </div>
           <div class="flex items-center gap-2">
-            <span
-              class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-              style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+            <button
+              type="button"
+              (click)="onSyncPillClick()"
+              class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold border-0 cursor-pointer"
+              [style.background]="syncPillBg()"
+              [style.color]="syncPillFg()"
             >
-              <span class="h-1.5 w-1.5 rounded-full" style="background: var(--m3-positive-fg)"></span>
-              Local
-            </span>
+              <span class="h-1.5 w-1.5 rounded-full" [style.background]="syncPillFg()"></span>
+              {{ sync.isAuthenticated() ? (store.pendingSyncCount() > 0 ? store.pendingSyncCount() : 'Sync') : 'Local' }}
+            </button>
             <button
               type="button"
               (click)="theme.toggleLightDark()"
@@ -200,6 +208,7 @@ export class ShellComponent {
   readonly store = inject(FinanceStoreService);
   readonly privacy = inject(PrivacyService);
   readonly theme = inject(ThemeService);
+  readonly sync = inject(SyncService);
   private readonly bottomSheet = inject(MatBottomSheet);
   private readonly router = inject(Router);
 
@@ -217,6 +226,8 @@ export class ShellComponent {
     { label: 'Arqueo & FCI', shortLabel: 'Arqueo', route: '/arqueo', icon: 'scale' },
     { label: 'Tarjetas', shortLabel: 'Tarjetas', route: '/tarjetas', icon: 'card' },
     { label: 'Fijos Mensuales', shortLabel: 'Fijos', route: '/fijos', icon: 'calendar' },
+    { label: 'Juntadas', shortLabel: 'Juntadas', route: '/juntadas', icon: 'users' },
+    { label: 'Estadísticas', shortLabel: 'Estad.', route: '/estadisticas', icon: 'chart' },
     { label: 'Configuración', shortLabel: 'Config.', route: '/configuracion', icon: 'settings' },
   ];
 
@@ -240,10 +251,35 @@ export class ShellComponent {
     if (url.startsWith('/arqueo')) return 'Arqueo & FCI';
     if (url.startsWith('/tarjetas')) return 'Tarjetas';
     if (url.startsWith('/fijos')) return 'Fijos Mensuales';
+    if (url.startsWith('/juntadas')) return 'Juntadas';
+    if (url.startsWith('/estadisticas')) return 'Estadísticas';
+    if (url.startsWith('/importar')) return 'Importar Excel';
     if (url.startsWith('/configuracion')) return 'Configuración';
     if (url.startsWith('/mas')) return 'Más';
     return 'Inicio';
   });
+
+  syncPillBg(): string {
+    const tone = this.sync.statusBadge().tone;
+    if (tone === 'warn') return 'var(--m3-amber-bg)';
+    if (tone === 'info') return 'var(--m3-digital-bg)';
+    return 'var(--m3-positive-bg)';
+  }
+
+  syncPillFg(): string {
+    const tone = this.sync.statusBadge().tone;
+    if (tone === 'warn') return 'var(--m3-amber-fg)';
+    if (tone === 'info') return 'var(--m3-digital-fg)';
+    return 'var(--m3-positive-fg)';
+  }
+
+  onSyncPillClick(): void {
+    if (this.sync.isAuthenticated()) {
+      void this.sync.syncNow().catch(() => {});
+    } else {
+      void this.router.navigateByUrl('/configuracion');
+    }
+  }
 
   openQuickAdd(): void {
     this.bottomSheet.open(TransactionFormSheetComponent, {

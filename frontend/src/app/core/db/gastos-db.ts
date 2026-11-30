@@ -1,13 +1,20 @@
 import Dexie, { type Table } from 'dexie';
 import {
   type AppPreferences,
+  type CardInstallment,
+  type CardPurchase,
   type Category,
   type CreditCard,
   type ExchangeRateEntry,
+  type ExpenseGroup,
+  type FixedEntry,
+  type FixedExpense,
+  type FixedGroup,
   generateId,
   LOCAL_USER_ID,
   type Origin,
   type Reconciliation,
+  type ReimbursementLink,
   type SyncOutboxItem,
   type Transaction,
 } from '../models/finance.models';
@@ -18,6 +25,13 @@ export class GastosLocalDb extends Dexie {
   creditCards!: Table<CreditCard, string>;
   transactions!: Table<Transaction, string>;
   reconciliations!: Table<Reconciliation, string>;
+  cardPurchases!: Table<CardPurchase, string>;
+  cardInstallments!: Table<CardInstallment, string>;
+  fixedGroups!: Table<FixedGroup, string>;
+  fixedExpenses!: Table<FixedExpense, string>;
+  fixedEntries!: Table<FixedEntry, string>;
+  expenseGroups!: Table<ExpenseGroup, string>;
+  reimbursementLinks!: Table<ReimbursementLink, string>;
   exchangeRates!: Table<ExchangeRateEntry, string>;
   preferences!: Table<AppPreferences, string>;
   syncOutbox!: Table<SyncOutboxItem, number>;
@@ -34,10 +48,88 @@ export class GastosLocalDb extends Dexie {
       preferences: 'id',
       syncOutbox: '++id, clientMutationId, entityType, entityId, createdAtUtc',
     });
+
+    this.version(2).stores({
+      origins: 'id, userId, kind, archived, sortOrder, updatedAtUtc',
+      categories: 'id, userId, defaultFlow, archived, sortOrder, updatedAtUtc',
+      creditCards: 'id, userId, archived, updatedAtUtc',
+      transactions: 'id, userId, date, type, currency, categoryId, originId, groupId, updatedAtUtc',
+      reconciliations: 'id, userId, date, isMonthClose, updatedAtUtc',
+      cardPurchases:
+        'id, userId, creditCardId, categoryId, currency, firstStatementYear, firstStatementMonth, updatedAtUtc',
+      cardInstallments:
+        'id, userId, purchaseId, [statementYear+statementMonth], status, paymentTransactionId, updatedAtUtc',
+      fixedGroups: 'id, userId, sortOrder, updatedAtUtc',
+      fixedExpenses: 'id, userId, groupId, frequency, paymentMode, creditCardId, active, updatedAtUtc',
+      fixedEntries: 'id, userId, fixedExpenseId, [year+month], status, linkedTransactionId, updatedAtUtc',
+      exchangeRates: 'rateType, expiresAtUtc',
+      preferences: 'id',
+      syncOutbox: '++id, clientMutationId, entityType, entityId, createdAtUtc',
+    });
+
+    this.version(3).stores({
+      origins: 'id, userId, kind, archived, sortOrder, updatedAtUtc',
+      categories: 'id, userId, defaultFlow, archived, sortOrder, updatedAtUtc',
+      creditCards: 'id, userId, archived, updatedAtUtc',
+      transactions: 'id, userId, date, type, currency, categoryId, originId, groupId, updatedAtUtc',
+      reconciliations: 'id, userId, date, isMonthClose, updatedAtUtc',
+      cardPurchases:
+        'id, userId, creditCardId, categoryId, currency, firstStatementYear, firstStatementMonth, updatedAtUtc',
+      cardInstallments:
+        'id, userId, purchaseId, [statementYear+statementMonth], status, paymentTransactionId, updatedAtUtc',
+      fixedGroups: 'id, userId, sortOrder, updatedAtUtc',
+      fixedExpenses: 'id, userId, groupId, frequency, paymentMode, creditCardId, active, updatedAtUtc',
+      fixedEntries: 'id, userId, fixedExpenseId, [year+month], status, linkedTransactionId, updatedAtUtc',
+      expenseGroups: 'id, userId, date, status, updatedAtUtc',
+      reimbursementLinks:
+        'id, userId, reimbursementTransactionId, targetTransactionId, targetCardInstallmentId, targetGroupId, updatedAtUtc',
+      exchangeRates: 'rateType, expiresAtUtc',
+      preferences: 'id',
+      syncOutbox: '++id, clientMutationId, entityType, entityId, createdAtUtc',
+    });
   }
 }
 
 export const db = new GastosLocalDb();
+
+async function ensureDefaultFixedGroups(): Promise<void> {
+  const existingGroups = await db.fixedGroups.count();
+  if (existingGroups > 0) return;
+  const now = new Date().toISOString();
+  const defaultGroups: FixedGroup[] = [
+    {
+      id: generateId(),
+      userId: LOCAL_USER_ID,
+      name: 'Servicios / Vivienda',
+      color: '#4357A6',
+      sortOrder: 1,
+      createdAtUtc: now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    },
+    {
+      id: generateId(),
+      userId: LOCAL_USER_ID,
+      name: 'Impuestos',
+      color: '#9A5E18',
+      sortOrder: 2,
+      createdAtUtc: now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    },
+    {
+      id: generateId(),
+      userId: LOCAL_USER_ID,
+      name: 'Suscripciones / Tarjeta',
+      color: '#9E4735',
+      sortOrder: 3,
+      createdAtUtc: now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    },
+  ];
+  await db.fixedGroups.bulkPut(defaultGroups);
+}
 
 export async function ensureSeeded(): Promise<void> {
   const existingOrigins = await db.origins.count();
@@ -53,6 +145,7 @@ export async function ensureSeeded(): Promise<void> {
         updatedAtUtc: new Date().toISOString(),
       });
     }
+    await ensureDefaultFixedGroups();
     return;
   }
 
@@ -116,4 +209,5 @@ export async function ensureSeeded(): Promise<void> {
       });
     },
   );
+  await ensureDefaultFixedGroups();
 }

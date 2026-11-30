@@ -5,7 +5,7 @@ import { PrivacyService } from '../../core/services/privacy.service';
 @Component({
   selector: 'app-money',
   standalone: true,
-  template: `<span class="tabular-nums">{{ displayText() }}</span>`,
+  template: `<span class="tabular-nums whitespace-nowrap">{{ displayText() }}</span>`,
 })
 export class MoneyDisplayComponent {
   private readonly privacy = inject(PrivacyService);

@@ -42,20 +42,28 @@ import { AppIconComponent } from '../../shared/components/app-icon.component';
         </p>
       </a>
 
-      <div class="m3-card p-4 opacity-70">
+      <a
+        routerLink="/juntadas"
+        class="m3-card p-4 block no-underline transition active:scale-[0.98]"
+        style="color: var(--m3-on-surface)"
+      >
         <div
           class="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl"
           style="background: var(--m3-lavender-bg); color: var(--m3-lavender-fg)"
         >
           <app-icon name="users" [size]="20" />
         </div>
-        <div class="text-sm font-bold">Juntadas</div>
+        <div class="text-sm font-bold">Juntadas & Me deben</div>
         <p class="mt-1 text-xs leading-snug" style="color: var(--m3-on-surface-var)">
-          Próximo en Fase 3: gastos compartidos y devoluciones linkeadas.
+          Gastos compartidos, devoluciones linkeadas y costo neto real.
         </p>
-      </div>
+      </a>
 
-      <div class="m3-card p-4 opacity-70">
+      <a
+        routerLink="/estadisticas"
+        class="m3-card p-4 block no-underline transition active:scale-[0.98]"
+        style="color: var(--m3-on-surface)"
+      >
         <div
           class="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl"
           style="background: var(--m3-digital-bg); color: var(--m3-digital-fg)"
@@ -64,9 +72,9 @@ import { AppIconComponent } from '../../shared/components/app-icon.component';
         </div>
         <div class="text-sm font-bold">Estadísticas</div>
         <p class="mt-1 text-xs leading-snug" style="color: var(--m3-on-surface-var)">
-          Próximo en Fase 3: categorías bruto/neto y evolución mensual.
+          Categorías Bruto vs. Neto, tasa de ahorro y evolución histórica.
         </p>
-      </div>
+      </a>
     </div>
   `,
 })

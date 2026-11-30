@@ -1,32 +1,45 @@
 using Gastos.Application.Dtos;
-using Gastos.Infrastructure.Persistence;
+using Gastos.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace Gastos.Api.Controllers;
 
 /// <summary>
-/// Endpoints de estado y respaldo/sincronización incremental (el motor completo de push/pull se conecta en Fase 4).
+/// Endpoints de estado y sincronización bidireccional incremental (local-first push/pull).
 /// </summary>
 [ApiController]
 [Authorize]
 [Route("api/[controller]")]
-public sealed class SyncController(GastosDbContext db) : ControllerBase
+public sealed class SyncController(
+    ISyncService syncService,
+    ICurrentUserService currentUser) : ControllerBase
 {
     [HttpGet("status")]
     public async Task<ActionResult<SyncStatusDto>> GetStatus(CancellationToken ct)
     {
-        var txCount = await db.Transactions.CountAsync(x => x.DeletedAtUtc == null, ct);
-        var originCount = await db.Origins.CountAsync(x => x.DeletedAtUtc == null, ct);
-        var categoryCount = await db.Categories.CountAsync(x => x.DeletedAtUtc == null, ct);
-        var lastTx = await db.Transactions.MaxAsync(x => (DateTime?)x.UpdatedAtUtc, ct);
+        if (currentUser.UserId is not Guid userId) return Unauthorized();
+        var status = await syncService.GetStatusAsync(userId, ct);
+        return Ok(status);
+    }
 
-        return Ok(new SyncStatusDto(
-            DateTime.UtcNow,
-            txCount,
-            originCount,
-            categoryCount,
-            lastTx));
+    [HttpPost("push")]
+    public async Task<ActionResult<SyncPushResponse>> Push(
+        [FromBody] SyncPushRequest request,
+        CancellationToken ct)
+    {
+        if (currentUser.UserId is not Guid userId) return Unauthorized();
+        var result = await syncService.PushAsync(userId, request, ct);
+        return Ok(result);
+    }
+
+    [HttpGet("pull")]
+    public async Task<ActionResult<SyncPullResponse>> Pull(
+        [FromQuery] DateTime? sinceUtc,
+        CancellationToken ct)
+    {
+        if (currentUser.UserId is not Guid userId) return Unauthorized();
+        var result = await syncService.PullAsync(userId, sinceUtc, ct);
+        return Ok(result);
     }
 }

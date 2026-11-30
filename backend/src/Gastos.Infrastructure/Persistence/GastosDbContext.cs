@@ -33,6 +33,7 @@ public class GastosDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
     public DbSet<Reconciliation> Reconciliations => Set<Reconciliation>();
     public DbSet<ReconciliationItem> ReconciliationItems => Set<ReconciliationItem>();
     public DbSet<ExchangeRateCache> ExchangeRateCaches => Set<ExchangeRateCache>();
+    public DbSet<SyncMutationLog> SyncMutationLogs => Set<SyncMutationLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -110,6 +111,7 @@ public class GastosDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.Description).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Notes).HasMaxLength(1000);
             e.HasOne(x => x.CreditCard).WithMany().HasForeignKey(x => x.CreditCardId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Category).WithMany().HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Group).WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.SetNull);
@@ -173,6 +175,14 @@ public class GastosDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
             e.Property(x => x.Sell).HasPrecision(18, 4);
             e.Property(x => x.Source).HasMaxLength(64);
         });
+
+        builder.Entity<SyncMutationLog>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ClientMutationId).HasMaxLength(100).IsRequired();
+            e.Property(x => x.EntityType).HasMaxLength(40).IsRequired();
+            e.HasIndex(x => new { x.UserId, x.ClientMutationId }).IsUnique();
+        });
     }
 
     private void ApplyUserQueryFilters(ModelBuilder builder)
@@ -209,7 +219,7 @@ public class GastosDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
             }
             else if (entry.State == EntityState.Modified)
             {
-                entry.Entity.UpdatedAtUtc = now;
+                if (entry.Entity.UpdatedAtUtc == default) entry.Entity.UpdatedAtUtc = now;
             }
         }
 
