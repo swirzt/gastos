@@ -16,6 +16,7 @@ import { AppIconComponent } from './app-icon.component';
 export interface TransactionSheetData {
   transaction?: Transaction;
   defaultType?: TransactionType;
+  defaultGroupId?: string | null;
 }
 
 @Component({
@@ -269,6 +270,57 @@ export interface TransactionSheetData {
           </div>
         }
 
+        <!-- Opciones de Juntada / Devolución (solo para Salidas) -->
+        @if (type() === 'out') {
+          <div class="space-y-2.5">
+            @if (availableGroups().length > 0) {
+              <div>
+                <label class="mb-1.5 block text-xs font-semibold" style="color: var(--m3-on-surface-var)">
+                  Asociar a Juntada / Grupo (opcional)
+                </label>
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    (click)="groupId.set(null)"
+                    class="rounded-full px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    [style.background]="groupId() === null ? 'var(--m3-surface-high)' : 'var(--m3-surface-low)'"
+                    [style.color]="groupId() === null ? 'var(--m3-on-surface)' : 'var(--m3-on-surface-var)'"
+                    [style.border]="groupId() === null ? '1.5px solid var(--m3-outline)' : '1px solid transparent'"
+                  >
+                    Ninguno
+                  </button>
+                  @for (g of availableGroups(); track g.id) {
+                    <button
+                      type="button"
+                      (click)="groupId.set(g.id)"
+                      class="rounded-full px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                      [style.background]="groupId() === g.id ? 'var(--m3-lavender-bg)' : 'var(--m3-surface-low)'"
+                      [style.color]="groupId() === g.id ? 'var(--m3-lavender-fg)' : 'var(--m3-on-surface-var)'"
+                      [style.border]="groupId() === g.id ? '1.5px solid var(--m3-lavender-fg)' : '1px solid transparent'"
+                    >
+                      {{ g.name }}
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+
+            <label
+              class="flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 cursor-pointer"
+              style="background: var(--m3-surface-low)"
+            >
+              <span class="text-xs font-semibold">Esperando devolución (mostrar en "Me deben")</span>
+              <input
+                type="checkbox"
+                name="expectingReimbursement"
+                [ngModel]="expectingReimbursement()"
+                (ngModelChange)="expectingReimbursement.set($event)"
+                class="h-4 w-4 accent-[#4357A6]"
+              />
+            </label>
+          </div>
+        }
+
         <!-- Optional Note -->
         <div>
           <input
@@ -335,7 +387,23 @@ export class TransactionFormSheetComponent {
   readonly destinationOriginId = signal<string | null>(
     this.data?.transaction?.destinationOriginId ?? this.pickCashOriginId(),
   );
+  readonly groupId = signal<string | null>(
+    this.data?.transaction?.groupId ?? this.data?.defaultGroupId ?? null,
+  );
+  readonly expectingReimbursement = signal<boolean>(
+    this.data?.transaction?.expectingReimbursement ?? false,
+  );
   readonly notes = signal<string>(this.data?.transaction?.notes ?? '');
+
+  readonly availableGroups = computed(() => {
+    const open = this.store.openExpenseGroups();
+    const currentId = this.groupId();
+    if (currentId && !open.some((g) => g.id === currentId)) {
+      const found = this.store.expenseGroupsMap().get(currentId);
+      if (found && !found.deletedAtUtc) return [found, ...open];
+    }
+    return open;
+  });
 
   readonly destinationCurrency = computed<CurrencyCode>(() =>
     this.currency() === 'ARS' ? 'USD' : 'ARS',
@@ -433,6 +501,8 @@ export class TransactionFormSheetComponent {
       destinationCurrency: t === 'exchange' ? this.destinationCurrency() : null,
       destinationAmountMinorUnits:
         t === 'exchange' ? toMinorUnits(Number(this.destinationAmountInput() ?? 0)) : null,
+      groupId: t === 'out' ? this.groupId() : null,
+      expectingReimbursement: t === 'out' ? this.expectingReimbursement() : false,
       notes: this.notes(),
     });
 

@@ -289,6 +289,39 @@ export interface CardPurchaseSheetData {
           />
         </label>
 
+        <!-- Grupo / Juntada opcional -->
+        @if (availableGroups().length > 0) {
+          <div>
+            <label class="mb-1.5 block text-xs font-semibold" style="color: var(--m3-on-surface-var)">
+              Asociar a Juntada / Grupo (opcional)
+            </label>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                (click)="groupId.set(null)"
+                class="rounded-full px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                [style.background]="groupId() === null ? 'var(--m3-surface-high)' : 'var(--m3-surface-low)'"
+                [style.color]="groupId() === null ? 'var(--m3-on-surface)' : 'var(--m3-on-surface-var)'"
+                [style.border]="groupId() === null ? '1.5px solid var(--m3-outline)' : '1px solid transparent'"
+              >
+                Ninguno
+              </button>
+              @for (g of availableGroups(); track g.id) {
+                <button
+                  type="button"
+                  (click)="groupId.set(g.id)"
+                  class="rounded-full px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  [style.background]="groupId() === g.id ? 'var(--m3-lavender-bg)' : 'var(--m3-surface-low)'"
+                  [style.color]="groupId() === g.id ? 'var(--m3-lavender-fg)' : 'var(--m3-on-surface-var)'"
+                  [style.border]="groupId() === g.id ? '1.5px solid var(--m3-lavender-fg)' : '1px solid transparent'"
+                >
+                  {{ g.name }}
+                </button>
+              }
+            </div>
+          </div>
+        }
+
         <!-- Nota opcional -->
         <input
           type="text"
@@ -375,7 +408,18 @@ export class CardPurchaseSheetComponent {
       null,
   );
   readonly isReimbursable = signal<boolean>(this.data?.purchase?.isReimbursable ?? false);
+  readonly groupId = signal<string | null>(this.data?.purchase?.groupId ?? null);
   readonly notes = signal<string>(this.data?.purchase?.notes ?? '');
+
+  readonly availableGroups = computed(() => {
+    const open = this.store.openExpenseGroups();
+    const currentId = this.groupId();
+    if (currentId && !open.some((g) => g.id === currentId)) {
+      const found = this.store.expenseGroupsMap().get(currentId);
+      if (found && !found.deletedAtUtc) return [found, ...open];
+    }
+    return open;
+  });
 
   readonly expenseCategories = computed(() =>
     this.store.activeCategories().filter((c) => c.defaultFlow === 'out' || c.defaultFlow === 'both'),
@@ -448,6 +492,7 @@ export class CardPurchaseSheetComponent {
       firstStatementYear: this.firstYear(),
       firstStatementMonth: this.firstMonth(),
       isReimbursable: this.isReimbursable(),
+      groupId: this.groupId(),
       notes: this.notes(),
     });
     this.snack.open(
