@@ -31,10 +31,12 @@ Hosteada en servidor propio (Docker + Nginx reverse proxy), con funcionamiento 1
   - **Arqueo de billeteras & Cierre de mes FCI** (creación automática de `Ganancias FCI` el 1° del mes siguiente).
   - **Configuración** (CRUD con archivado de Categorías, Orígenes y Tarjetas, selector de Dólar API 1h + override manual, tema y Exportar/Importar Backup JSON).
   - Infraestructura Docker (`PostgreSQL 17` + `.NET 10` + `Nginx/Angular PWA`) y ejemplo de reverse proxy para Nginx.
-- [ ] **Fase 2 — Tarjetas de Crédito y Fijos Mensuales *(Siguiente)***
-  - Consumos en 1 pago o N cuotas (`ARS`/`USD`), proyección futura pesificada, botón *Pagar Resumen* y descuento automático en el Disponible Real del Inicio.
-  - Fijos mensuales y anuales (checklist móvil + grilla 12 meses desktop), pago directo con alta de movimiento y vínculo automático de fijos con débito en tarjeta.
-- [ ] **Fase 3 — Juntadas, Devoluciones Linkeadas y Estadísticas**
+- [x] **Fase 2 — Tarjetas de Crédito y Fijos Mensuales *(Completada)***
+  - Esquema local `Dexie v2` + backup JSON v2 (retrocompatible con v1) para compras en tarjeta, cuotas, grupos de fijos, gastos fijos y registros mensuales/anuales.
+  - Módulo **Tarjetas y Cuotas**: compras en 1 pago o N cuotas (`ARS`/`USD`, por total o valor de cuota, flag reembolsable), resúmenes mensuales integrados con fijos en tarjeta, **proyección futura** (6–24 meses con cotización USD API 1h y simulador por mes) y acción atómica **Pagar Resumen** (con impuestos/sellos y pago en USD o pesificado).
+  - Descuento automático de resúmenes pendientes (`ARS` y `USD`) en el **Disponible Real** del Inicio.
+  - Módulo **Fijos Mensuales y Anuales**: checklist mensual móvil, **grilla anual de 12 meses** con subtotales por grupo, gastos anuales, **variación % mensual / inflación acumulada**, pago directo con creación automática de movimiento y fijos con débito automático en tarjeta.
+- [ ] **Fase 3 — Juntadas, Devoluciones Linkeadas y Estadísticas *(Siguiente)***
   - Agrupación de gastos compartidos, vinculación diferida gasto/cuota ↔ devolución, lista *"Me deben"* y estadísticas **Bruto vs. Neto** + evolución histórica e inflación de fijos.
 - [ ] **Fase 4 — Sincronización con Server Local y Migración de Excels**
   - Motor completo de sync bidireccional (`push`/`pull`) contra `.NET 10 + PostgreSQL`, autenticación en el cliente e importadores asistidos de `Registro Gastos Mensuales.xlsx` y `Deudas Tarjeta.xlsx`.

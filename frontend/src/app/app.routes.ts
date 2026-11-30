@@ -28,16 +28,12 @@ export const routes: Routes = [
       {
         path: 'tarjetas',
         loadComponent: () =>
-          import('./features/cards/cards-placeholder.component').then(
-            (m) => m.CardsPlaceholderComponent,
-          ),
+          import('./features/cards/cards.component').then((m) => m.CardsComponent),
       },
       {
         path: 'fijos',
         loadComponent: () =>
-          import('./features/fixed/fixed-placeholder.component').then(
-            (m) => m.FixedPlaceholderComponent,
-          ),
+          import('./features/fixed/fixed.component').then((m) => m.FixedComponent),
       },
       {
         path: 'configuracion',
