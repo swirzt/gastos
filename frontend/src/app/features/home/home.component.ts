@@ -77,12 +77,26 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
         </div>
 
         <div
-          class="mt-3 pt-3 flex items-center justify-between text-xs"
+          class="mt-3 pt-3 flex items-center justify-between gap-2 text-xs flex-wrap"
           style="border-top: 1px solid rgba(35, 67, 125, 0.14)"
         >
-          <span>Libre descontando tarjetas (próximo en Fase 2)</span>
+          <a
+            routerLink="/tarjetas"
+            class="inline-flex items-center gap-1.5 no-underline"
+            style="color: inherit"
+          >
+            <span>Libre descontando tarjetas</span>
+            @if (store.currentMonthCardsPending().pendingArs > 0) {
+              <span
+                class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                style="background: rgba(255, 255, 255, 0.5)"
+              >
+                -<app-money [minorUnits]="store.currentMonthCardsPending().pendingArs" currency="ARS" />
+              </span>
+            }
+          </a>
           <span class="font-bold">
-            <app-money [minorUnits]="store.digitalBalanceArs()" currency="ARS" />
+            <app-money [minorUnits]="store.freeDigitalBalanceArs()" currency="ARS" />
           </span>
         </div>
       </div>
@@ -114,7 +128,29 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
           <app-money [minorUnits]="store.usdBalance()" currency="USD" />
         </div>
 
-        @if (usdEquivArs() !== 0) {
+        @if (store.currentMonthCardsPending().pendingUsd > 0) {
+          <div
+            class="mt-3 pt-3 flex items-center justify-between gap-2 text-xs flex-wrap"
+            style="border-top: 1px solid rgba(23, 93, 87, 0.14)"
+          >
+            <a
+              routerLink="/tarjetas"
+              class="inline-flex items-center gap-1.5 no-underline"
+              style="color: inherit"
+            >
+              <span>Libre descontando tarjetas USD</span>
+              <span
+                class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                style="background: rgba(255, 255, 255, 0.45)"
+              >
+                -<app-money [minorUnits]="store.currentMonthCardsPending().pendingUsd" currency="USD" />
+              </span>
+            </a>
+            <span class="font-bold">
+              <app-money [minorUnits]="store.freeUsdBalance()" currency="USD" />
+            </span>
+          </div>
+        } @else if (usdEquivArs() !== 0) {
           <div
             class="mt-3 pt-3 flex items-center justify-between text-xs"
             style="border-top: 1px solid rgba(23, 93, 87, 0.14)"
@@ -127,6 +163,36 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
         }
       </div>
     </section>
+
+    <!-- Acceso rápido Fijos pendientes del mes (si hay fijos configurados) -->
+    @if (store.currentMonthFixedStatus().total > 0) {
+      <a
+        routerLink="/fijos"
+        class="mt-3 flex items-center justify-between rounded-[20px] px-4 py-3 no-underline transition hover:opacity-90"
+        style="background: var(--m3-surface); border: 1px solid var(--m3-outline); color: var(--m3-on-surface)"
+      >
+        <div class="flex items-center gap-2.5">
+          <div
+            class="flex h-8 w-8 items-center justify-center rounded-xl"
+            [style.background]="store.currentMonthFixedStatus().pending > 0 ? 'var(--m3-amber-bg)' : 'var(--m3-positive-bg)'"
+            [style.color]="store.currentMonthFixedStatus().pending > 0 ? 'var(--m3-amber-fg)' : 'var(--m3-positive-fg)'"
+          >
+            <app-icon name="calendar" [size]="16" />
+          </div>
+          <div>
+            <div class="text-xs font-bold">Fijos de {{ currentMonthLabel }}</div>
+            <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
+              @if (store.currentMonthFixedStatus().pending > 0) {
+                {{ store.currentMonthFixedStatus().pending }} pendiente{{ store.currentMonthFixedStatus().pending === 1 ? '' : 's' }} · {{ store.currentMonthFixedStatus().paid }}/{{ store.currentMonthFixedStatus().total }} pagados
+              } @else {
+                Todos los fijos del mes al día ({{ store.currentMonthFixedStatus().paid }}/{{ store.currentMonthFixedStatus().total }})
+              }
+            </div>
+          </div>
+        </div>
+        <span class="text-xs font-bold" style="color: var(--m3-primary)">Ver →</span>
+      </a>
+    }
 
     <!-- Resumen del mes actual -->
     <section class="mt-5">
