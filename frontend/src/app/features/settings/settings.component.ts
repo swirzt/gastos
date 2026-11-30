@@ -1,6 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { RouterLink } from '@angular/router';
 import {
   type CategoryFlow,
   type ExchangeRateType,
@@ -10,7 +11,9 @@ import {
 } from '../../core/models/finance.models';
 import { ExchangeRateService } from '../../core/services/exchange-rate.service';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
+import { SyncService } from '../../core/services/sync.service';
 import { ThemeService } from '../../core/services/theme.service';
+import { buildTransactionsCsv } from '../../core/utils/csv-export';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 
 type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
@@ -18,7 +21,7 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
 @Component({
   selector: 'app-settings',
   standalone: true,
-  imports: [FormsModule, AppIconComponent],
+  imports: [FormsModule, RouterLink, AppIconComponent],
   template: `
     <div class="space-y-4">
       <div class="hidden md:block">
@@ -397,11 +400,176 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
           </div>
         </div>
 
-        <!-- Local JSON Backup -->
+        <!-- Server Sync (.NET 10 + PostgreSQL) -->
         <div class="m3-card p-4 space-y-3">
-          <h2 class="text-sm font-bold">Backup local portátil (JSON)</h2>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h2 class="text-sm font-bold">Sincronización con Servidor Local</h2>
+              <p class="text-xs" style="color: var(--m3-on-surface-var)">
+                Respaldo bidireccional en tu API .NET 10 + PostgreSQL para usar la app en celular y PC.
+              </p>
+            </div>
+            <span
+              class="rounded-full px-2.5 py-1 text-[11px] font-bold"
+              [style.background]="sync.isAuthenticated() ? 'var(--m3-positive-bg)' : 'var(--m3-surface-low)'"
+              [style.color]="sync.isAuthenticated() ? 'var(--m3-positive-fg)' : 'var(--m3-on-surface-var)'"
+            >
+              {{ sync.statusBadge().label }}
+            </span>
+          </div>
+
+          <div>
+            <label class="mb-1 block text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
+              URL del servidor (vacío usa el mismo dominio /api)
+            </label>
+            <input
+              type="url"
+              [ngModel]="apiUrlInput()"
+              (ngModelChange)="onApiUrlChange($event)"
+              placeholder="Vacío = /api · Dev local = http://localhost:5000"
+              class="w-full rounded-2xl px-3.5 py-2 text-xs outline-none"
+              style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+            />
+          </div>
+
+          @if (!sync.isAuthenticated()) {
+            <div class="space-y-2.5 pt-1">
+              <div class="grid grid-cols-2 gap-1 rounded-full p-1" style="background: var(--m3-surface-low)">
+                <button
+                  type="button"
+                  (click)="authMode.set('login')"
+                  class="rounded-full py-1.5 text-xs font-bold border-0 cursor-pointer"
+                  [style.background]="authMode() === 'login' ? 'var(--m3-surface)' : 'transparent'"
+                  [style.color]="authMode() === 'login' ? 'var(--m3-on-surface)' : 'var(--m3-on-surface-var)'"
+                >
+                  Iniciar sesión
+                </button>
+                <button
+                  type="button"
+                  (click)="authMode.set('register')"
+                  class="rounded-full py-1.5 text-xs font-bold border-0 cursor-pointer"
+                  [style.background]="authMode() === 'register' ? 'var(--m3-surface)' : 'transparent'"
+                  [style.color]="authMode() === 'register' ? 'var(--m3-on-surface)' : 'var(--m3-on-surface-var)'"
+                >
+                  Crear cuenta
+                </button>
+              </div>
+
+              @if (authMode() === 'register') {
+                <input
+                  type="text"
+                  [ngModel]="authDisplayName()"
+                  (ngModelChange)="authDisplayName.set($event)"
+                  placeholder="Tu nombre"
+                  class="w-full rounded-2xl px-3.5 py-2 text-xs outline-none"
+                  style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                />
+              }
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  [ngModel]="authEmail()"
+                  (ngModelChange)="authEmail.set($event)"
+                  placeholder="Email"
+                  class="rounded-2xl px-3.5 py-2 text-xs outline-none"
+                  style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                />
+                <input
+                  type="password"
+                  [ngModel]="authPassword()"
+                  (ngModelChange)="authPassword.set($event)"
+                  placeholder="Contraseña (mín. 8 caracteres)"
+                  class="rounded-2xl px-3.5 py-2 text-xs outline-none"
+                  style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                />
+              </div>
+
+              @if (sync.lastError()) {
+                <div
+                  class="rounded-xl px-3 py-2 text-xs font-semibold"
+                  style="background: var(--m3-negative-bg); color: var(--m3-negative-fg)"
+                >
+                  {{ sync.lastError() }}
+                </div>
+              }
+
+              <button
+                type="button"
+                (click)="submitAuth()"
+                [disabled]="authLoading() || !authEmail().trim() || authPassword().length < 6"
+                class="rounded-full px-4 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
+                style="background: var(--m3-primary); color: var(--m3-primary-fg)"
+              >
+                {{ authLoading() ? 'Conectando...' : authMode() === 'login' ? 'Conectar al servidor' : 'Registrarse y conectar' }}
+              </button>
+            </div>
+          } @else {
+            <div class="rounded-2xl p-3 space-y-1 text-xs" style="background: var(--m3-surface-low)">
+              <div>
+                Cuenta conectada: <strong>{{ sync.session().displayName || sync.session().email }}</strong>
+                <span class="opacity-75"> ({{ sync.session().email }})</span>
+              </div>
+              <div style="color: var(--m3-on-surface-var)">
+                Pendientes en cola: <strong>{{ store.pendingSyncCount() }}</strong>
+                @if (sync.session().lastSyncedAtUtc) {
+                  · Último sync: {{ sync.session().lastSyncedAtUtc!.slice(0, 19).replace('T', ' ') }} UTC
+                }
+              </div>
+              @if (sync.lastSummary()) {
+                <div style="color: var(--m3-positive-fg)">{{ sync.lastSummary() }}</div>
+              }
+              @if (sync.lastError()) {
+                <div style="color: var(--m3-negative-fg)">{{ sync.lastError() }}</div>
+              }
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+              <button
+                type="button"
+                (click)="runSync(false)"
+                [disabled]="sync.syncing()"
+                class="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
+                style="background: var(--m3-primary); color: var(--m3-primary-fg)"
+              >
+                <app-icon name="refresh" [size]="14" />
+                {{ sync.syncing() ? 'Sincronizando...' : 'Sincronizar ahora' }}
+              </button>
+              <button
+                type="button"
+                (click)="runFullUpload()"
+                [disabled]="sync.syncing()"
+                class="rounded-full px-3.5 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
+                style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+              >
+                Subir todo lo local
+              </button>
+              <button
+                type="button"
+                (click)="runSync(true)"
+                [disabled]="sync.syncing()"
+                class="rounded-full px-3.5 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
+                style="background: var(--m3-surface-low); color: var(--m3-on-surface)"
+              >
+                Restaurar desde servidor
+              </button>
+              <button
+                type="button"
+                (click)="sync.logout()"
+                class="rounded-full px-3.5 py-2 text-xs font-semibold border-0 cursor-pointer"
+                style="background: var(--m3-negative-bg); color: var(--m3-negative-fg)"
+              >
+                Cerrar sesión
+              </button>
+            </div>
+          }
+        </div>
+
+        <!-- Local JSON/CSV Backup & Excel Migration -->
+        <div class="m3-card p-4 space-y-3">
+          <h2 class="text-sm font-bold">Backup portátil y Migración de Excels</h2>
           <p class="text-xs" style="color: var(--m3-on-surface-var)">
-            Tus datos viven localmente en IndexedDB ({{ store.pendingSyncCount() }} cambios en cola para futura sincronización con servidor).
+            Tus datos viven localmente en IndexedDB ({{ store.pendingSyncCount() }} cambios en cola de sync).
           </p>
           <div class="flex flex-wrap gap-2">
             <button
@@ -413,6 +581,15 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               <app-icon name="download" [size]="15" />
               Exportar JSON
             </button>
+            <button
+              type="button"
+              (click)="downloadCsv()"
+              class="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold border-0 cursor-pointer"
+              style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+            >
+              <app-icon name="download" [size]="15" />
+              Exportar CSV
+            </button>
             <label
               class="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold cursor-pointer"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface)"
@@ -421,6 +598,14 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               Importar JSON
               <input type="file" accept="application/json" class="hidden" (change)="onImportFile($event)" />
             </label>
+            <a
+              routerLink="/importar"
+              class="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold no-underline"
+              style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+            >
+              <app-icon name="upload" [size]="15" />
+              Importar Excels (.xlsx) →
+            </a>
           </div>
         </div>
       }
@@ -431,6 +616,7 @@ export class SettingsComponent {
   readonly store = inject(FinanceStoreService);
   readonly fx = inject(ExchangeRateService);
   readonly theme = inject(ThemeService);
+  readonly sync = inject(SyncService);
   private readonly snack = inject(MatSnackBar);
 
   readonly swatches = PASTEL_SWATCHES;
@@ -479,6 +665,14 @@ export class SettingsComponent {
   readonly manualOverrideInput = signal<number | null>(
     this.store.preferences().manualDollarOverride,
   );
+
+  // Server Sync / Auth
+  readonly apiUrlInput = signal<string>(this.sync.session().apiBaseUrl);
+  readonly authMode = signal<'login' | 'register'>('login');
+  readonly authEmail = signal<string>('');
+  readonly authPassword = signal<string>('');
+  readonly authDisplayName = signal<string>('');
+  readonly authLoading = signal<boolean>(false);
 
   async addCategory(): Promise<void> {
     if (!this.newCatName().trim()) return;
@@ -554,6 +748,68 @@ export class SettingsComponent {
     a.click();
     URL.revokeObjectURL(url);
     this.snack.open('Backup JSON descargado', 'OK', { duration: 2000 });
+  }
+
+  downloadCsv(): void {
+    const csv = buildTransactionsCsv(
+      this.store.activeTransactions(),
+      this.store.categoriesMap(),
+      this.store.originsMap(),
+      this.store.expenseGroupsMap(),
+    );
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gastos-movimientos-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.snack.open('CSV descargado', 'OK', { duration: 2000 });
+  }
+
+  onApiUrlChange(val: string): void {
+    this.apiUrlInput.set(val);
+    this.sync.setApiBaseUrl(val);
+  }
+
+  async submitAuth(): Promise<void> {
+    this.authLoading.set(true);
+    try {
+      if (this.authMode() === 'register') {
+        await this.sync.register(this.authEmail(), this.authPassword(), this.authDisplayName());
+        this.snack.open('Cuenta creada y conectada', 'OK', { duration: 2500 });
+      } else {
+        await this.sync.login(this.authEmail(), this.authPassword());
+        this.snack.open('Sesión iniciada', 'OK', { duration: 2200 });
+      }
+      this.authPassword.set('');
+    } catch {
+      // Error ya mostrado en sync.lastError()
+    } finally {
+      this.authLoading.set(false);
+    }
+  }
+
+  async runSync(fullPull: boolean): Promise<void> {
+    try {
+      await this.sync.syncNow(fullPull);
+      this.snack.open(
+        fullPull ? 'Restauración completada' : 'Sincronización completada',
+        'OK',
+        { duration: 2400 },
+      );
+    } catch {
+      this.snack.open('No se pudo sincronizar con el servidor', 'OK', { duration: 3000 });
+    }
+  }
+
+  async runFullUpload(): Promise<void> {
+    try {
+      await this.sync.pushFullLocalBackup();
+      this.snack.open('Respaldo local subido al servidor', 'OK', { duration: 2500 });
+    } catch {
+      this.snack.open('Error al subir el respaldo local', 'OK', { duration: 3000 });
+    }
   }
 
   async onImportFile(event: Event): Promise<void> {
