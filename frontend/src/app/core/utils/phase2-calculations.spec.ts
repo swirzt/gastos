@@ -13,6 +13,9 @@ import {
   computeCardStatement,
   computeMonthlyProjection,
   computeMonthlyVariationPercent,
+  getFixedChargeDatesInStatement,
+  getStatementBillingWindow,
+  getSuggestedFixedAmount,
   pesifyUsdMinorUnits,
   suggestFirstStatementMonth,
 } from './phase2-calculations';
@@ -265,5 +268,105 @@ describe('phase2-calculations', () => {
     expect(computeMonthlyVariationPercent(100000, 95000)).toBeCloseTo(-5, 4);
     expect(computeMonthlyVariationPercent(0, 50000)).toBeNull();
     expect(computeMonthlyVariationPercent(100000, null)).toBeNull();
+  });
+
+  it('shifts credit-card fixed charges across statements when closing day moves (0 in early-close month, 2x in next, 1x after)', () => {
+    const bbvaEarlyNov: CreditCard = {
+      ...cardBbva,
+      // Noviembre 2026 cerró el 25/10 en vez del 28/10
+      statementDateOverrides: {
+        '2026-11': { closingDay: 25, dueDay: 7 },
+      },
+    };
+
+    const primeVideo: FixedExpense = {
+      ...baseMeta,
+      id: 'f-prime',
+      name: 'Prime Video',
+      groupId: null,
+      frequency: 'monthly',
+      currency: 'ARS',
+      paymentMode: 'credit_card',
+      defaultCategoryId: null,
+      defaultOriginId: null,
+      creditCardId: bbvaEarlyNov.id,
+      dueDay: 27, // Se cobra el día 27 de cada mes
+      defaultAmountMinorUnits: 786379,
+      notes: null,
+      active: true,
+    };
+
+    // Ventanas de facturación esperadas
+    const novWindow = getStatementBillingWindow(bbvaEarlyNov, 2026, 11);
+    expect(novWindow.startInclusive.iso).toBe('2026-09-29');
+    expect(novWindow.endInclusive.iso).toBe('2026-10-25');
+
+    const decWindow = getStatementBillingWindow(bbvaEarlyNov, 2026, 12);
+    expect(decWindow.startInclusive.iso).toBe('2026-10-26');
+    expect(decWindow.endInclusive.iso).toBe('2026-11-28');
+
+    // Noviembre 2026: Prime Video (día 27) NO entra (0 cobros) y pasa a Diciembre 2026
+    const novStmt = computeCardStatement(bbvaEarlyNov, 2026, 11, [], [], [primeVideo], [], 1200);
+    expect(novStmt.fixedItems.length).toBe(0);
+    expect(novStmt.skippedFixedItems.length).toBe(1);
+    expect(novStmt.skippedFixedItems[0].nextStatement).toEqual({ year: 2026, month: 12 });
+    expect(novStmt.pendingArs).toBe(0);
+
+    // Diciembre 2026: caen AMBOS cobros (27/10 y 27/11) => 2x monto estimado
+    const decStmt = computeCardStatement(bbvaEarlyNov, 2026, 12, [], [], [primeVideo], [], 1200);
+    expect(decStmt.fixedItems.length).toBe(1);
+    expect(decStmt.fixedItems[0].chargeCount).toBe(2);
+    expect(decStmt.fixedItems[0].chargeDateLabels).toEqual(['27/10', '27/11']);
+    expect(decStmt.fixedItems[0].effectiveAmountMinorUnits).toBe(786379 * 2);
+    expect(decStmt.pendingArs).toBe(786379 * 2);
+
+    // Incluso después de pagar el resumen doble de Diciembre, Enero 2027 vuelve a sugerir 1x unitario
+    const paidDecEntry: FixedEntry = {
+      ...baseMeta,
+      id: 'fe-prime-dec',
+      fixedExpenseId: primeVideo.id,
+      year: 2026,
+      month: 12,
+      status: 'paid',
+      amountMinorUnits: 786379 * 2,
+      linkedTransactionId: null,
+    };
+    expect(getSuggestedFixedAmount(primeVideo, [paidDecEntry], 2027, 1, bbvaEarlyNov)).toBe(786379);
+    const janStmt = computeCardStatement(
+      bbvaEarlyNov,
+      2027,
+      1,
+      [],
+      [],
+      [primeVideo],
+      [paidDecEntry],
+      1200,
+    );
+    expect(janStmt.fixedItems.length).toBe(1);
+    expect(janStmt.fixedItems[0].chargeCount).toBe(1);
+    expect(janStmt.fixedItems[0].chargeDateLabels).toEqual(['27/12']);
+    expect(janStmt.fixedItems[0].effectiveAmountMinorUnits).toBe(786379);
+  });
+
+  it('handles same-month closing cards (closingDay <= dueDay) when closing shifts early', () => {
+    const cardMp: CreditCard = {
+      ...baseMeta,
+      id: 'card-mp',
+      name: 'Tarjeta MercadoPago',
+      color: '#4357A6',
+      closingDay: 5,
+      dueDay: 10,
+      statementDateOverrides: {
+        '2026-11': { closingDay: 3, dueDay: 10 },
+      },
+      supportsArs: true,
+      supportsUsd: true,
+      archived: false,
+    };
+
+    // Cobro día 4: en Noviembre (cierre 03/11) queda afuera; en Diciembre (04/11..05/12) cae doble
+    expect(getFixedChargeDatesInStatement(cardMp, 2026, 11, 4)).toEqual([]);
+    const decHits = getFixedChargeDatesInStatement(cardMp, 2026, 12, 4);
+    expect(decHits.map((h) => h.shortLabel)).toEqual(['04/11', '04/12']);
   });
 });

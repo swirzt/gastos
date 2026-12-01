@@ -287,6 +287,7 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                       >
                         <span>
                           Cierre día {{ cardDates(stmt.card).closingDay }} · Vence día {{ cardDates(stmt.card).dueDay }}
+                          · Consumos {{ stmt.billingWindow.startInclusive.shortLabel }}–{{ stmt.billingWindow.endInclusive.shortLabel }}
                         </span>
                         @if (cardDates(stmt.card).isOverride) {
                           <span
@@ -493,6 +494,14 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                               >
                                 Fijo TC
                               </span>
+                              @if (fLine.chargeCount >= 2) {
+                                <span
+                                  class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                  style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+                                >
+                                  x{{ fLine.chargeCount }} cobros
+                                </span>
+                              }
                               @if (fLine.isEstimated) {
                                 <span class="text-[10px]" style="color: var(--m3-on-surface-var)">
                                   (est. · tocá para ajustar)
@@ -500,9 +509,13 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                               }
                             </div>
                             <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
-                              Débito automático mensual
-                              @if (fLine.fixed.dueDay) {
-                                · Día {{ fLine.fixed.dueDay }}
+                              @if (fLine.chargeDateLabels.length > 0) {
+                                Cobro día {{ fLine.fixed.dueDay }} · Impacta {{ fLine.chargeDateLabels.join(' y ') }}
+                              } @else {
+                                Débito automático mensual
+                                @if (fLine.fixed.dueDay) {
+                                  · Día {{ fLine.fixed.dueDay }}
+                                }
                               }
                             </div>
                           </div>
@@ -524,6 +537,34 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                           }
                         </div>
                       </button>
+                    }
+                  </div>
+                }
+
+                <!-- Fijos TC fuera de este cierre (pasan al resumen siguiente) -->
+                @if (stmt.skippedFixedItems.length > 0) {
+                  <div
+                    class="px-4 py-2.5 space-y-1.5 text-[11px]"
+                    style="background: var(--m3-surface-low); border-top: 1px solid var(--m3-outline); color: var(--m3-on-surface-var)"
+                  >
+                    <div class="font-bold uppercase tracking-wide text-[10px]">
+                      Sin cobro en este cierre ({{ stmt.billingWindow.startInclusive.shortLabel }}–{{ stmt.billingWindow.endInclusive.shortLabel }})
+                    </div>
+                    @for (sk of stmt.skippedFixedItems; track sk.fixed.id) {
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <span>
+                          <strong>{{ sk.fixed.name }}</strong> (cobro día {{ sk.chargeDay }}) · pasa a
+                          <strong>{{ formatShortMonth(sk.nextStatement.year, sk.nextStatement.month) }}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          (click)="jumpToMonth(sk.nextStatement.year, sk.nextStatement.month)"
+                          class="text-[11px] font-bold bg-transparent border-0 cursor-pointer p-0"
+                          style="color: var(--m3-primary)"
+                        >
+                          Ver {{ formatShortMonth(sk.nextStatement.year, sk.nextStatement.month) }} →
+                        </button>
+                      </div>
                     }
                   </div>
                 }

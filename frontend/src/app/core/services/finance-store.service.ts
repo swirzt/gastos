@@ -43,6 +43,7 @@ import {
   addMonths,
   buildInstallmentAmounts,
   computeCardStatement,
+  getFixedChargeDatesInStatement,
   pesifyUsdMinorUnits,
 } from '../utils/phase2-calculations';
 import { computeOwedToMeItems } from '../utils/phase3-calculations';
@@ -468,12 +469,19 @@ export class FinanceStoreService {
         .filter((e) => e.year === year && e.month === month)
         .map((e) => [e.fixedExpenseId, e]),
     );
+    const cardsMap = this.creditCardsMap();
     let total = 0;
     let paid = 0;
     let pending = 0;
     for (const f of monthly) {
       const e = entryMap.get(f.id);
       if (e?.status === 'na') continue;
+      if (!e && f.paymentMode === 'credit_card' && f.creditCardId && f.dueDay != null) {
+        const card = cardsMap.get(f.creditCardId);
+        if (card && getFixedChargeDatesInStatement(card, year, month, f.dueDay).length === 0) {
+          continue;
+        }
+      }
       total++;
       if (e?.status === 'paid') paid++;
       else pending++;

@@ -7,11 +7,18 @@ import {
   type FixedExpense,
   type FixedFrequency,
   type FixedPaymentMode,
+  formatShortMonthYear,
   fromMinorUnits,
+  getCardDatesForMonth,
   PASTEL_SWATCHES,
   toMinorUnits,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
+import {
+  addMonths,
+  getFixedChargeDatesInStatement,
+  getStatementBillingWindow,
+} from '../../core/utils/phase2-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 
 export interface FixedExpenseSheetData {
@@ -301,7 +308,7 @@ export interface FixedExpenseSheetData {
           </div>
           <div>
             <label class="mb-1 block text-xs font-semibold" style="color: var(--m3-on-surface-var)">
-              Día de vencimiento (1-31)
+              {{ paymentMode() === 'credit_card' ? 'Día de cobro en tarjeta (1-31)' : 'Día de vencimiento (1-31)' }}
             </label>
             <input
               type="number"
@@ -310,12 +317,27 @@ export interface FixedExpenseSheetData {
               name="dueDay"
               [ngModel]="dueDayInput()"
               (ngModelChange)="dueDayInput.set($event)"
-              placeholder="Ej: 10"
+              [placeholder]="paymentMode() === 'credit_card' ? 'Ej: 27' : 'Ej: 10'"
               class="w-full rounded-2xl px-3.5 py-2.5 text-sm font-bold tabular-nums outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
             />
           </div>
         </div>
+
+        @if (paymentMode() === 'credit_card' && cardBillingPreview(); as preview) {
+          <div
+            class="rounded-2xl px-3.5 py-2.5 text-[11px] space-y-1"
+            style="background: var(--m3-terracotta-bg); color: var(--m3-terracotta-fg)"
+          >
+            <div class="font-bold">
+              Impacto según cierre de {{ preview.cardName }} (cierre habitual día {{ preview.closingDay }})
+            </div>
+            <div>{{ preview.summary }}</div>
+            <div class="opacity-85">
+              Si cambiás el día de cierre de un mes en <strong>Tarjetas</strong>, el sistema recalcula automáticamente si entra 0, 1 o 2 veces.
+            </div>
+          </div>
+        }
 
         <!-- Notas de referencia -->
         <div>
@@ -421,6 +443,38 @@ export class FixedExpenseSheetComponent {
     if (!this.name().trim()) return false;
     if (this.paymentMode() === 'credit_card' && !this.creditCardId()) return false;
     return true;
+  });
+
+  readonly cardBillingPreview = computed(() => {
+    if (this.paymentMode() !== 'credit_card') return null;
+    const cardId = this.creditCardId();
+    const day = Number(this.dueDayInput());
+    if (!cardId || !Number.isFinite(day) || day < 1 || day > 31) return null;
+    const card = this.store.creditCardsMap().get(cardId);
+    if (!card) return null;
+
+    const now = new Date();
+    const curr = { year: now.getFullYear(), month: now.getMonth() + 1 };
+    const next = addMonths(curr.year, curr.month, 1);
+    const currHits = getFixedChargeDatesInStatement(card, curr.year, curr.month, day);
+    const nextHits = getFixedChargeDatesInStatement(card, next.year, next.month, day);
+    const currLabel = formatShortMonthYear(curr.year, curr.month);
+    const nextLabel = formatShortMonthYear(next.year, next.month);
+    const currWin = getStatementBillingWindow(card, curr.year, curr.month);
+    const dates = getCardDatesForMonth(card, curr.year, curr.month);
+
+    const fmtHits = (hits: typeof currHits) =>
+      hits.length === 0
+        ? 'sin cobro (pasa al mes siguiente)'
+        : hits.length === 1
+          ? `1 cobro (${hits[0].shortLabel})`
+          : `${hits.length} cobros (${hits.map((h) => h.shortLabel).join(' y ')})`;
+
+    return {
+      cardName: card.name,
+      closingDay: dates.closingDay,
+      summary: `${currLabel} (${currWin.startInclusive.shortLabel}–${currWin.endInclusive.shortLabel}): ${fmtHits(currHits)} · ${nextLabel}: ${fmtHits(nextHits)}.`,
+    };
   });
 
   setAnnual(): void {

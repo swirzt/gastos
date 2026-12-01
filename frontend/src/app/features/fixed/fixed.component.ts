@@ -13,6 +13,7 @@ import { PrivacyService } from '../../core/services/privacy.service';
 import {
   addMonths,
   computeMonthlyVariationPercent,
+  getFixedChargeDatesInStatement,
   getSuggestedFixedAmount,
   pesifyUsdMinorUnits,
 } from '../../core/utils/phase2-calculations';
@@ -33,6 +34,9 @@ interface ChecklistRow {
   prevAmountMinorUnits: number | null;
   variationPct: number | null;
   cardName: string | null;
+  chargeCount: number;
+  chargeDateLabels: string[];
+  skippedByCardClosing: boolean;
 }
 
 @Component({
@@ -234,6 +238,14 @@ interface ChecklistRow {
                             >
                               {{ row.cardName }}
                             </span>
+                            @if (row.chargeCount >= 2) {
+                              <span
+                                class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+                              >
+                                x{{ row.chargeCount }} cobros
+                              </span>
+                            }
                           }
                           @if (row.variationPct !== null) {
                             <span
@@ -247,8 +259,10 @@ interface ChecklistRow {
                         </div>
                         <div class="mt-0.5 text-[11px]" style="color: var(--m3-on-surface-var)">
                           {{ row.group?.name ?? 'Sin grupo' }}
-                          @if (row.expense.dueDay) {
-                            · Vence día {{ row.expense.dueDay }}
+                          @if (row.expense.paymentMode === 'credit_card' && row.chargeDateLabels.length > 0) {
+                            · Cobro día {{ row.expense.dueDay }} (impacta {{ row.chargeDateLabels.join(' y ') }})
+                          } @else if (row.expense.dueDay) {
+                            · {{ row.expense.paymentMode === 'credit_card' ? 'Cobro' : 'Vence' }} día {{ row.expense.dueDay }}
                           }
                           @if (row.expense.notes) {
                             · {{ row.expense.notes }}
@@ -379,9 +393,16 @@ interface ChecklistRow {
                     class="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left bg-transparent border-0 cursor-pointer opacity-70 hover:opacity-100"
                     style="color: var(--m3-on-surface)"
                   >
-                    <span class="text-xs font-semibold">{{ row.expense.name }}</span>
-                    <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold" style="background: var(--m3-surface-low)">
-                      N/A
+                    <div class="min-w-0">
+                      <span class="text-xs font-semibold">{{ row.expense.name }}</span>
+                      @if (row.skippedByCardClosing) {
+                        <span class="ml-1.5 text-[10px]" style="color: var(--m3-on-surface-var)">
+                          · Sin cobro por cierre de {{ row.cardName }} (pasa al mes sig.)
+                        </span>
+                      }
+                    </div>
+                    <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0" style="background: var(--m3-surface-low)">
+                      {{ row.skippedByCardClosing ? 'Cierre TC' : 'N/A' }}
                     </span>
                   </button>
                 }
@@ -824,13 +845,29 @@ export class FixedComponent {
       const entry = currEntryMap.get(expense.id) ?? null;
       if (!expense.active && !entry) continue;
 
-      const status: 'paid' | 'pending' | 'na' = entry?.status ?? 'pending';
+      const card =
+        expense.paymentMode === 'credit_card' && expense.creditCardId
+          ? (cardsMap.get(expense.creditCardId) ?? null)
+          : null;
+      const hasCardChargeDay =
+        card != null && expense.dueDay != null && expense.dueDay >= 1 && expense.dueDay <= 31;
+      const chargesInWindow = hasCardChargeDay
+        ? getFixedChargeDatesInStatement(card!, year, month, expense.dueDay!)
+        : [];
+      const chargeCount = hasCardChargeDay ? chargesInWindow.length : 1;
+      const chargeDateLabels = chargesInWindow.map((c) => c.shortLabel);
+      const skippedByCardClosing = hasCardChargeDay && chargeCount === 0 && !entry;
+
+      const status: 'paid' | 'pending' | 'na' = skippedByCardClosing
+        ? 'na'
+        : (entry?.status ?? 'pending');
       const hasExact = entry?.amountMinorUnits != null && entry.amountMinorUnits > 0;
+      const unitSuggested = getSuggestedFixedAmount(expense, allEntries, year, month, card);
       const amount = hasExact
         ? entry!.amountMinorUnits!
         : status === 'na'
           ? 0
-          : getSuggestedFixedAmount(expense, allEntries, year, month);
+          : unitSuggested * Math.max(chargeCount, 1);
 
       const prevEntry = prevEntryMap.get(expense.id) ?? null;
       const prevAmt = prevEntry?.amountMinorUnits ?? null;
@@ -848,9 +885,10 @@ export class FixedComponent {
         isEstimated: !hasExact && amount > 0,
         prevAmountMinorUnits: prevAmt,
         variationPct,
-        cardName: expense.creditCardId
-          ? (cardsMap.get(expense.creditCardId)?.name ?? 'Tarjeta')
-          : null,
+        cardName: card?.name ?? (expense.creditCardId ? 'Tarjeta' : null),
+        chargeCount,
+        chargeDateLabels,
+        skippedByCardClosing,
       });
     }
 

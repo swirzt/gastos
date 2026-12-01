@@ -4,11 +4,29 @@ import {
   type CreditCard,
   type FixedEntry,
   type FixedExpense,
+  getCardDatesForMonth,
 } from '../models/finance.models';
 
 export interface YearMonth {
   year: number;
   month: number; // 1..12
+}
+
+export interface CalendarDate {
+  year: number;
+  month: number; // 1..12
+  day: number; // 1..31
+  iso: string; // YYYY-MM-DD
+  shortLabel: string; // DD/MM
+}
+
+export interface StatementBillingWindow {
+  /** Último cierre anterior (exclusivo). */
+  startExclusive: CalendarDate;
+  /** Primer día incluido en el resumen (startExclusive + 1 día). */
+  startInclusive: CalendarDate;
+  /** Fecha de cierre de este resumen (inclusivo). */
+  endInclusive: CalendarDate;
 }
 
 export interface StatementInstallmentLine {
@@ -22,14 +40,27 @@ export interface StatementFixedLine {
   effectiveAmountMinorUnits: number;
   isEstimated: boolean;
   status: 'paid' | 'pending';
+  /** Cantidad de cobros que caen en la ventana de cierre de este resumen (1 normal, 2 si cayó doble). */
+  chargeCount: number;
+  /** Fechas de cobro (DD/MM) que impactan en este resumen cuando el fijo tiene día de cobro configurado. */
+  chargeDateLabels: string[];
+}
+
+export interface SkippedStatementFixedLine {
+  fixed: FixedExpense;
+  chargeDay: number;
+  nextStatement: YearMonth;
 }
 
 export interface CardStatementSummary {
   card: CreditCard;
   year: number;
   month: number;
+  billingWindow: StatementBillingWindow;
   installments: StatementInstallmentLine[];
   fixedItems: StatementFixedLine[];
+  /** Fijos con débito en esta tarjeta cuyo día de cobro quedó fuera del cierre de este resumen (pasan al siguiente). */
+  skippedFixedItems: SkippedStatementFixedLine[];
   pendingArs: number;
   pendingUsd: number;
   paidArs: number;
@@ -86,6 +117,122 @@ export function compareYearMonth(a: YearMonth, b: YearMonth): number {
   return a.month - b.month;
 }
 
+export function getDaysInMonth(year: number, month1To12: number): number {
+  return new Date(Date.UTC(year, month1To12, 0)).getUTCDate();
+}
+
+export function clampDay(year: number, month1To12: number, day: number): number {
+  const safe = Math.max(1, Math.floor(day));
+  return Math.min(safe, getDaysInMonth(year, month1To12));
+}
+
+function makeCalendarDate(year: number, month: number, day: number): CalendarDate {
+  const clamped = clampDay(year, month, day);
+  const mm = String(month).padStart(2, '0');
+  const dd = String(clamped).padStart(2, '0');
+  return {
+    year,
+    month,
+    day: clamped,
+    iso: `${year}-${mm}-${dd}`,
+    shortLabel: `${dd}/${mm}`,
+  };
+}
+
+function addDaysToCalendarDate(date: CalendarDate, deltaDays: number): CalendarDate {
+  const utc = new Date(Date.UTC(date.year, date.month - 1, date.day + deltaDays));
+  return makeCalendarDate(utc.getUTCFullYear(), utc.getUTCMonth() + 1, utc.getUTCDate());
+}
+
+/**
+ * Calcula la fecha real de cierre de un resumen `(statementYear, statementMonth)`.
+ * - Si `closingDay > dueDay` (ej. cierre día 28, vence día 7): el resumen de ese mes cerró en el mes calendario anterior.
+ * - Si `closingDay <= dueDay` (ej. cierre día 5, vence día 10): cerró en el mismo mes calendario del resumen.
+ */
+export function getStatementClosingDate(
+  card: CreditCard,
+  statementYear: number,
+  statementMonth: number,
+): CalendarDate {
+  const { closingDay, dueDay } = getCardDatesForMonth(card, statementYear, statementMonth);
+  if (closingDay > dueDay) {
+    const prev = addMonths(statementYear, statementMonth, -1);
+    return makeCalendarDate(prev.year, prev.month, closingDay);
+  }
+  return makeCalendarDate(statementYear, statementMonth, closingDay);
+}
+
+/**
+ * Devuelve la ventana de consumos `(prevClosingDate, currClosingDate]` que entran en un resumen.
+ */
+export function getStatementBillingWindow(
+  card: CreditCard,
+  statementYear: number,
+  statementMonth: number,
+): StatementBillingWindow {
+  const endInclusive = getStatementClosingDate(card, statementYear, statementMonth);
+  const prevYm = addMonths(statementYear, statementMonth, -1);
+  const startExclusive = getStatementClosingDate(card, prevYm.year, prevYm.month);
+  const startInclusive = addDaysToCalendarDate(startExclusive, 1);
+  return { startExclusive, startInclusive, endInclusive };
+}
+
+/**
+ * Determina qué fechas de cobro mensual (día `chargeDay`) caen dentro de la ventana de cierre
+ * del resumen `(statementYear, statementMonth)`.
+ * Puede devolver 0 (si la tarjeta cerró antes del cobro), 1 (habitual) o 2+ (si un cobro previo
+ * se desplazó y cayó junto con el siguiente en el mismo resumen).
+ */
+export function getFixedChargeDatesInStatement(
+  card: CreditCard,
+  statementYear: number,
+  statementMonth: number,
+  chargeDay: number,
+): CalendarDate[] {
+  if (!Number.isFinite(chargeDay) || chargeDay < 1 || chargeDay > 31) return [];
+  const { startExclusive, endInclusive } = getStatementBillingWindow(
+    card,
+    statementYear,
+    statementMonth,
+  );
+  if (startExclusive.iso >= endInclusive.iso) return [];
+
+  const hits: CalendarDate[] = [];
+  let cursor: YearMonth = { year: startExclusive.year, month: startExclusive.month };
+  const endYm: YearMonth = { year: endInclusive.year, month: endInclusive.month };
+
+  for (let guard = 0; guard < 6 && compareYearMonth(cursor, endYm) <= 0; guard++) {
+    const candidate = makeCalendarDate(cursor.year, cursor.month, chargeDay);
+    if (candidate.iso > startExclusive.iso && candidate.iso <= endInclusive.iso) {
+      hits.push(candidate);
+    }
+    cursor = addMonths(cursor.year, cursor.month, 1);
+  }
+
+  return hits;
+}
+
+/**
+ * Dado un cobro mensual realizado el día `chargeDay` de `(chargeYear, chargeMonth)`,
+ * devuelve en qué resumen `(year, month)` de la tarjeta impacta según sus fechas de cierre.
+ */
+export function getStatementForChargeDate(
+  card: CreditCard,
+  chargeYear: number,
+  chargeMonth: number,
+  chargeDay: number,
+): YearMonth {
+  const target = makeCalendarDate(chargeYear, chargeMonth, chargeDay);
+  for (let offset = -1; offset <= 3; offset++) {
+    const stmtYm = addMonths(chargeYear, chargeMonth, offset);
+    const hits = getFixedChargeDatesInStatement(card, stmtYm.year, stmtYm.month, chargeDay);
+    if (hits.some((h) => h.iso === target.iso)) {
+      return stmtYm;
+    }
+  }
+  return { year: chargeYear, month: chargeMonth };
+}
+
 /**
  * Sugiere el primer mes de resumen de una compra según el día de cierre de la tarjeta.
  * Si el día de compra supera el cierre, cae en el resumen del mes siguiente.
@@ -123,14 +270,16 @@ export function pesifyUsdMinorUnits(usdMinorUnits: number, sellRate: number): nu
 }
 
 /**
- * Obtiene el último monto conocido de un gasto fijo (para prellenar el mes actual o proyectar).
+ * Obtiene el último monto unitario conocido de un gasto fijo (para prellenar el mes actual o proyectar).
  * Busca la entrada más reciente (anterior o igual al mes objetivo) que tenga monto, o usa defaultAmountMinorUnits.
+ * Si se pasa `card` y el fijo tiene día de cobro en tarjeta, normaliza meses donde cayeron 2 cobros al monto unitario.
  */
 export function getSuggestedFixedAmount(
   fixed: FixedExpense,
   entries: FixedEntry[],
   beforeYear?: number,
   beforeMonth?: number,
+  card?: CreditCard | null,
 ): number {
   const matching = entries
     .filter(
@@ -148,7 +297,25 @@ export function getSuggestedFixedAmount(
     .sort((a, b) => b.year - a.year || b.month - a.month);
 
   if (matching.length > 0 && matching[0].amountMinorUnits != null) {
-    return matching[0].amountMinorUnits;
+    const latest = matching[0];
+    if (
+      card &&
+      fixed.paymentMode === 'credit_card' &&
+      fixed.dueDay != null &&
+      fixed.dueDay >= 1 &&
+      fixed.dueDay <= 31
+    ) {
+      const latestCharges = getFixedChargeDatesInStatement(
+        card,
+        latest.year,
+        latest.month,
+        fixed.dueDay,
+      ).length;
+      if (latestCharges > 1) {
+        return Math.round(latest.amountMinorUnits! / latestCharges);
+      }
+    }
+    return latest.amountMinorUnits!;
   }
   return fixed.defaultAmountMinorUnits ?? 0;
 }
@@ -195,7 +362,10 @@ export function computeCardStatement(
     }
   }
 
+  const billingWindow = getStatementBillingWindow(card, year, month);
   const fixedLines: StatementFixedLine[] = [];
+  const skippedFixedItems: SkippedStatementFixedLine[] = [];
+
   if (includeRecurringFixed) {
     for (const fixed of fixedExpenses) {
       if (fixed.deletedAtUtc) continue;
@@ -207,10 +377,35 @@ export function computeCardStatement(
       // Si el fijo fue dado de baja y no tiene entrada registrada en este mes, no ensuciar el resumen.
       if (!fixed.active && !entry) continue;
 
+      const hasChargeDay = fixed.dueDay != null && fixed.dueDay >= 1 && fixed.dueDay <= 31;
+      const chargesInWindow = hasChargeDay
+        ? getFixedChargeDatesInStatement(card, year, month, fixed.dueDay!)
+        : [];
+      const chargeCount = hasChargeDay ? chargesInWindow.length : 1;
+      const chargeDateLabels = chargesInWindow.map((c) => c.shortLabel);
+
+      if (hasChargeDay && chargeCount === 0 && !entry) {
+        let nextStatement = addMonths(year, month, 1);
+        for (let offset = 1; offset <= 3; offset++) {
+          const cand = addMonths(year, month, offset);
+          if (getFixedChargeDatesInStatement(card, cand.year, cand.month, fixed.dueDay!).length > 0) {
+            nextStatement = cand;
+            break;
+          }
+        }
+        skippedFixedItems.push({
+          fixed,
+          chargeDay: fixed.dueDay!,
+          nextStatement,
+        });
+        continue;
+      }
+
       const hasExactAmount = entry?.amountMinorUnits != null && entry.amountMinorUnits > 0;
+      const unitSuggested = getSuggestedFixedAmount(fixed, fixedEntries, year, month, card);
       const effectiveAmount = hasExactAmount
         ? entry!.amountMinorUnits!
-        : getSuggestedFixedAmount(fixed, fixedEntries, year, month);
+        : unitSuggested * Math.max(chargeCount, 1);
 
       fixedLines.push({
         fixed,
@@ -218,9 +413,12 @@ export function computeCardStatement(
         effectiveAmountMinorUnits: effectiveAmount,
         isEstimated: !hasExactAmount,
         status: entry?.status === 'paid' ? 'paid' : 'pending',
+        chargeCount,
+        chargeDateLabels,
       });
     }
     fixedLines.sort((a, b) => a.fixed.name.localeCompare(b.fixed.name));
+    skippedFixedItems.sort((a, b) => a.fixed.name.localeCompare(b.fixed.name));
   }
 
   let pendingArs = 0;
@@ -267,8 +465,10 @@ export function computeCardStatement(
     card,
     year,
     month,
+    billingWindow,
     installments: installmentLines,
     fixedItems: fixedLines,
+    skippedFixedItems,
     pendingArs,
     pendingUsd,
     paidArs,

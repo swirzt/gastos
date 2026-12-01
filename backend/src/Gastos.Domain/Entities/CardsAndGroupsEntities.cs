@@ -39,6 +39,7 @@ public class CreditCard : AuditableEntity
     public string Color { get; set; } = "#9E4735";
     public int ClosingDay { get; set; } = 28;
     public int DueDay { get; set; } = 10;
+    public string? StatementDateOverridesJson { get; set; }
     public bool SupportsArs { get; set; } = true;
     public bool SupportsUsd { get; set; } = true;
     public bool Archived { get; set; }

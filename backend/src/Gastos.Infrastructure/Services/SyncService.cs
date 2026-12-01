@@ -14,7 +14,8 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
     private static readonly Dictionary<string, int> EntityOrder = new(StringComparer.OrdinalIgnoreCase)
@@ -154,7 +155,8 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
             .Select(x => new SyncCreditCardDto(
                 x.Id, x.UserId, x.Name, x.Color, x.ClosingDay, x.DueDay,
                 x.SupportsArs, x.SupportsUsd, x.Archived,
-                x.CreatedAtUtc, x.UpdatedAtUtc, x.DeletedAtUtc))
+                x.CreatedAtUtc, x.UpdatedAtUtc, x.DeletedAtUtc,
+                DeserializeStatementOverrides(x.StatementDateOverridesJson)))
             .ToList();
 
         var transactions = (await Filter(db.Transactions).ToListAsync(ct))
@@ -294,6 +296,20 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
     private static T Deserialize<T>(JsonElement payload) =>
         payload.Deserialize<T>(JsonOpts) ?? throw new InvalidOperationException($"Payload inválido para {typeof(T).Name}");
 
+    private static Dictionary<string, SyncCreditCardStatementDatesDto>? DeserializeStatementOverrides(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var dict = JsonSerializer.Deserialize<Dictionary<string, SyncCreditCardStatementDatesDto>>(json, JsonOpts);
+            return dict is { Count: > 0 } ? dict : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static bool ShouldSkipLww(AuditableEntity? existing, DateTime incomingUpdatedUtc) =>
         existing is not null && existing.UpdatedAtUtc > EnsureUtc(incomingUpdatedUtc);
 
@@ -354,6 +370,9 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
         entity.Color = dto.Color;
         entity.ClosingDay = dto.ClosingDay;
         entity.DueDay = dto.DueDay;
+        entity.StatementDateOverridesJson = dto.StatementDateOverrides is { Count: > 0 }
+            ? JsonSerializer.Serialize(dto.StatementDateOverrides, JsonOpts)
+            : null;
         entity.SupportsArs = dto.SupportsArs;
         entity.SupportsUsd = dto.SupportsUsd;
         entity.Archived = dto.Archived;

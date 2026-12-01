@@ -49,6 +49,8 @@ public sealed record SyncCategoryDto(
     DateTime UpdatedAtUtc,
     DateTime? DeletedAtUtc);
 
+public sealed record SyncCreditCardStatementDatesDto(int ClosingDay, int DueDay);
+
 public sealed record SyncCreditCardDto(
     Guid Id,
     Guid UserId,
@@ -61,7 +63,8 @@ public sealed record SyncCreditCardDto(
     bool Archived,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
-    DateTime? DeletedAtUtc);
+    DateTime? DeletedAtUtc,
+    Dictionary<string, SyncCreditCardStatementDatesDto>? StatementDateOverrides = null);
 
 public sealed record SyncTransactionDto(
     Guid Id,

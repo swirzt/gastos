@@ -12,7 +12,10 @@ import {
   toMinorUnits,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
-import { getSuggestedFixedAmount } from '../../core/utils/phase2-calculations';
+import {
+  getFixedChargeDatesInStatement,
+  getSuggestedFixedAmount,
+} from '../../core/utils/phase2-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 
 export interface FixedPaySheetData {
@@ -115,11 +118,28 @@ export interface FixedPaySheetData {
         <!-- Info si es débito en tarjeta -->
         @if (expense.paymentMode === 'credit_card') {
           <div
-            class="rounded-2xl px-3.5 py-2.5 text-xs"
+            class="rounded-2xl px-3.5 py-2.5 text-xs space-y-1"
             style="background: var(--m3-terracotta-bg); color: var(--m3-terracotta-fg)"
           >
-            Este gasto se debita en <strong>{{ cardName() }}</strong>. Si lo dejás en <strong>Pendiente</strong>
-            con el monto actualizado, se suma automáticamente al resumen del mes y se marca pagado al liquidar la tarjeta.
+            <div>
+              Este gasto se debita en <strong>{{ cardName() }}</strong>. Si lo dejás en <strong>Pendiente</strong>
+              con el monto actualizado, se suma automáticamente al resumen del mes y se marca pagado al liquidar la tarjeta.
+            </div>
+            @if (cardChargeInfo(); as info) {
+              @if (info.count === 0) {
+                <div class="font-bold">
+                  Según el cierre de {{ cardName() }}, el cobro del día {{ expense.dueDay }} no entra en {{ periodLabel }} (pasa al resumen siguiente).
+                </div>
+              } @else if (info.count >= 2) {
+                <div class="font-bold">
+                  Atención: en {{ periodLabel }} impactan {{ info.count }} cobros ({{ info.labels.join(' y ') }}) por desplazamiento de cierre.
+                </div>
+              } @else {
+                <div class="opacity-85">
+                  Cobro día {{ expense.dueDay }} · Impacta en este resumen el {{ info.labels[0] }}.
+                </div>
+              }
+            }
           </div>
         }
 
@@ -241,16 +261,52 @@ export class FixedPaySheetComponent {
       : 'Tarjeta',
   );
 
+  readonly cardChargeInfo = computed(() => {
+    if (
+      this.expense.paymentMode !== 'credit_card' ||
+      !this.expense.creditCardId ||
+      this.month === 0 ||
+      this.expense.dueDay == null ||
+      this.expense.dueDay < 1 ||
+      this.expense.dueDay > 31
+    ) {
+      return null;
+    }
+    const card = this.store.creditCardsMap().get(this.expense.creditCardId);
+    if (!card) return null;
+    const hits = getFixedChargeDatesInStatement(card, this.year, this.month, this.expense.dueDay);
+    return { count: hits.length, labels: hits.map((h) => h.shortLabel) };
+  });
+
   private readonly initialAmountMinor = (() => {
     if (this.existingEntry?.amountMinorUnits != null) {
       return this.existingEntry.amountMinorUnits;
     }
-    return getSuggestedFixedAmount(
+    const card = this.expense.creditCardId
+      ? (this.store.creditCardsMap().get(this.expense.creditCardId) ?? null)
+      : null;
+    const unit = getSuggestedFixedAmount(
       this.expense,
       this.store.activeFixedEntries(),
       this.year,
       this.month === 0 ? 12 : this.month,
+      card,
     );
+    if (
+      card &&
+      this.expense.paymentMode === 'credit_card' &&
+      this.month > 0 &&
+      this.expense.dueDay != null
+    ) {
+      const count = getFixedChargeDatesInStatement(
+        card,
+        this.year,
+        this.month,
+        this.expense.dueDay,
+      ).length;
+      return unit * Math.max(count, 1);
+    }
+    return unit;
   })();
 
   readonly status = signal<FixedEntryStatus>(

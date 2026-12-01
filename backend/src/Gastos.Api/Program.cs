@@ -89,6 +89,11 @@ if (builder.Configuration.GetValue("Database:AutoEnsureCreated", true))
     try
     {
         await db.Database.EnsureCreatedAsync();
+        if (db.Database.IsRelational())
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "CreditCards" ADD COLUMN IF NOT EXISTS "StatementDateOverridesJson" text;""");
+        }
     }
     catch (Exception ex)
     {
