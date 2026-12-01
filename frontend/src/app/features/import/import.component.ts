@@ -7,7 +7,9 @@ import {
   analyzeExcelWorkbook,
   type CardColorHint,
   type ExcelWorkbookAnalysis,
+  type FixedImportPaidMode,
   type ParsedExcelCardPurchase,
+  resolveImportedFixedEntryStatus,
 } from '../../core/utils/excel-import';
 import { readXlsxBuffer } from '../../core/utils/xlsx-reader';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
@@ -281,6 +283,33 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
                 </button>
               }
             </div>
+
+            <div class="rounded-2xl px-3.5 py-2.5 space-y-2" style="background: var(--m3-surface-low)">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <div class="text-xs font-bold">Estado inicial de los meses importados</div>
+                  <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
+                    Marcar como pagados no crea movimientos duplicados en el libro diario.
+                  </div>
+                </div>
+                <select
+                  [ngModel]="fixedPaidMode()"
+                  (ngModelChange)="fixedPaidMode.set($event)"
+                  class="rounded-xl px-2.5 py-1.5 text-xs font-bold outline-none"
+                  style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                >
+                  <option value="through_current">Mes actual y anteriores → Pagados</option>
+                  <option value="before_current">Solo meses anteriores → Pagados</option>
+                  <option value="all_pending">Todos → Pendientes</option>
+                </select>
+              </div>
+              <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
+                Vista previa:
+                <span style="color: var(--m3-positive-fg)">{{ fixedPreviewStatusCounts().paid }} pagados</span>
+                ·
+                <span style="color: var(--m3-amber-fg)">{{ fixedPreviewStatusCounts().pending }} pendientes</span>
+              </div>
+            </div>
           </div>
         }
 
@@ -474,6 +503,7 @@ export class ImportComponent {
   readonly selectedSheets = signal<Set<string>>(new Set());
   readonly skipCarryOverRows = signal<boolean>(true);
   readonly markPastInstallmentsPaid = signal<boolean>(true);
+  readonly fixedPaidMode = signal<FixedImportPaidMode>('through_current');
   readonly showAllCardPurchases = signal<boolean>(false);
 
   /** Mapeo por color hex (ej. 'FFFF00' -> id Tarjeta MP, 'FF9900' -> id Tarjeta BBVA). */
@@ -513,6 +543,22 @@ export class ImportComponent {
     if (!a) return [];
     const sel = this.selectedSheets();
     return a.fixedRows.filter((f) => sel.has(f.sheetName));
+  });
+
+  readonly fixedPreviewStatusCounts = computed(() => {
+    const mode = this.fixedPaidMode();
+    const now = new Date();
+    const cy = now.getFullYear();
+    const cm = now.getMonth() + 1;
+    let paid = 0;
+    let pending = 0;
+    for (const row of this.selectedFixedRows()) {
+      for (const m of row.monthlyAmounts) {
+        if (resolveImportedFixedEntryStatus(row.year, m.month, cy, cm, mode) === 'paid') paid++;
+        else pending++;
+      }
+    }
+    return { paid, pending };
   });
 
   readonly selectedCardPurchases = computed(() => {
@@ -679,6 +725,7 @@ export class ImportComponent {
         fixedRows: this.selectedFixedRows(),
         cardPurchases: mappedPurchases,
         markPastInstallmentsPaid: this.markPastInstallmentsPaid(),
+        fixedPaidMode: this.fixedPaidMode(),
       });
       this.importResult.set(res);
       this.snack.open('Datos importados correctamente', 'OK', { duration: 3000 });

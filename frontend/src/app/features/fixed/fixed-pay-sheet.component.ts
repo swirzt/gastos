@@ -139,7 +139,11 @@ export interface FixedPaySheetData {
                 <div>
                   <div class="text-xs font-bold">Crear movimiento en el libro diario</div>
                   <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
-                    Descuenta el pago automáticamente de tu saldo sin doble carga.
+                    @if (isPastPeriod) {
+                      Mes anterior: desactivado por defecto para marcarlo pagado sin duplicar gastos ya registrados.
+                    } @else {
+                      Descuenta el pago automáticamente de tu saldo sin doble carga.
+                    }
                   </div>
                 </div>
                 <input
@@ -255,8 +259,15 @@ export class FixedPaySheetComponent {
   readonly amountInput = signal<number | null>(
     this.initialAmountMinor > 0 ? fromMinorUnits(this.initialAmountMinor) : null,
   );
+  readonly isPastPeriod = (() => {
+    const now = new Date();
+    const cy = now.getFullYear();
+    const cm = now.getMonth() + 1;
+    return this.year < cy || (this.year === cy && this.month > 0 && this.month < cm);
+  })();
+
   readonly createTransaction = signal<boolean>(
-    this.expense.paymentMode === 'direct' && !this.alreadyHasLinkedTransaction,
+    this.expense.paymentMode === 'direct' && !this.alreadyHasLinkedTransaction && !this.isPastPeriod,
   );
   readonly transactionDate = signal<string>(todayIso());
   readonly categoryId = signal<string | null>(
@@ -314,7 +325,7 @@ export class FixedPaySheetComponent {
         year: this.year,
         month: this.month,
         status: st,
-        amountMinorUnits: st === 'na' ? null : minor,
+        amountMinorUnits: st === 'na' ? (this.existingEntry?.amountMinorUnits ?? null) : minor,
       });
       this.snack.open('Estado del gasto fijo actualizado', 'OK', { duration: 2200 });
     }

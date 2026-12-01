@@ -33,9 +33,11 @@ import {
   type TransactionType,
 } from '../models/finance.models';
 import {
+  type FixedImportPaidMode,
   type ParsedExcelCardPurchase,
   type ParsedExcelFixedRow,
   type ParsedExcelTransaction,
+  resolveImportedFixedEntryStatus,
 } from '../utils/excel-import';
 import {
   addMonths,
@@ -1582,6 +1584,7 @@ export class FinanceStoreService {
     fixedRows: ParsedExcelFixedRow[];
     cardPurchases: (ParsedExcelCardPurchase & { targetCardId: string })[];
     markPastInstallmentsPaid: boolean;
+    fixedPaidMode?: FixedImportPaidMode;
   }): Promise<{
     importedTransactions: number;
     importedFixedExpenses: number;
@@ -1733,17 +1736,24 @@ export class FinanceStoreService {
         newFixedExpenses.push(fixed);
       }
 
+      const fixedPaidMode = params.fixedPaidMode ?? 'through_current';
       for (const m of row.monthlyAmounts) {
         const eKey = `${fixed.id}:${row.year}:${m.month}`;
         const prev = entryByKey.get(eKey);
-        const isPast = row.year < currYear || (row.year === currYear && m.month < currMonth);
+        const status = resolveImportedFixedEntryStatus(
+          row.year,
+          m.month,
+          currYear,
+          currMonth,
+          fixedPaidMode,
+        );
         const entry: FixedEntry = {
           id: prev?.id ?? generateId(),
           userId: LOCAL_USER_ID,
           fixedExpenseId: fixed.id,
           year: row.year,
           month: m.month,
-          status: isPast ? 'paid' : 'pending',
+          status,
           amountMinorUnits: m.amountMinorUnits,
           linkedTransactionId: prev?.linkedTransactionId ?? null,
           createdAtUtc: prev?.createdAtUtc ?? now,

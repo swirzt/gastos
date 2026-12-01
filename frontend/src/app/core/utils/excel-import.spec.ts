@@ -4,6 +4,7 @@ import {
   excelSerialToIso,
   parseAmountNumber,
   parseMonthYearHeader,
+  resolveImportedFixedEntryStatus,
 } from './excel-import';
 
 describe('excel-import parser', () => {
@@ -171,5 +172,31 @@ describe('excel-import parser', () => {
     expect(lav?.installments[0].isPaidByColor).toBe(true);
     expect(lav?.installments[1].isPaidByColor).toBe(false);
     expect(dc?.colorHint).toBe('bbva');
+  });
+
+  it('ignores credential/note rows in Fijos Mensuales and resolves paid/pending status by mode', () => {
+    const analysis = analyzeExcelWorkbook([
+      {
+        name: 'Fijos Mensuales 2026',
+        rows: [
+          ['Cosa', 'Octubre', 'Noviembre', 'Diciembre'],
+          ['Ros - Alquiler', 599300, 599300, 636959],
+          ['Claude', 20, 20, null],
+          ['usuario@gmail.com', 1.61, null, null],
+          ['msampjcf8N', 5.38, null, null],
+          ['Cuenta Litoral Gas', 0.8, null, null],
+        ],
+      },
+    ]);
+
+    expect(analysis.fixedRows.map((r) => r.name)).toEqual(['Ros - Alquiler', 'Claude']);
+    expect(analysis.fixedRows[1].currency).toBe('USD');
+
+    // Importando en Noviembre 2026:
+    expect(resolveImportedFixedEntryStatus(2026, 11, 2026, 11, 'through_current')).toBe('paid');
+    expect(resolveImportedFixedEntryStatus(2026, 12, 2026, 11, 'through_current')).toBe('pending');
+    expect(resolveImportedFixedEntryStatus(2026, 11, 2026, 11, 'before_current')).toBe('pending');
+    expect(resolveImportedFixedEntryStatus(2026, 10, 2026, 11, 'before_current')).toBe('paid');
+    expect(resolveImportedFixedEntryStatus(2026, 10, 2026, 11, 'all_pending')).toBe('pending');
   });
 });

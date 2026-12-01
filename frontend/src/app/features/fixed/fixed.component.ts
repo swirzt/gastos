@@ -1010,7 +1010,10 @@ export class FixedComponent {
           expense,
           entry,
           status: (entry?.status ?? 'pending') as 'paid' | 'pending' | 'na',
-          amountMinorUnits: entry?.amountMinorUnits ?? expense.defaultAmountMinorUnits ?? 0,
+          amountMinorUnits:
+            entry?.status === 'na'
+              ? 0
+              : (entry?.amountMinorUnits ?? expense.defaultAmountMinorUnits ?? 0),
         };
       });
   });

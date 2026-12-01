@@ -27,6 +27,26 @@ export interface ParsedExcelFixedRow {
   monthlyAmounts: { month: number; amountMinorUnits: number }[];
 }
 
+export type FixedImportPaidMode = 'through_current' | 'before_current' | 'all_pending';
+
+export function resolveImportedFixedEntryStatus(
+  entryYear: number,
+  entryMonth: number,
+  currYear: number,
+  currMonth: number,
+  mode: FixedImportPaidMode = 'through_current',
+): 'paid' | 'pending' {
+  if (mode === 'all_pending') return 'pending';
+  if (mode === 'before_current') {
+    return entryYear < currYear || (entryYear === currYear && entryMonth < currMonth)
+      ? 'paid'
+      : 'pending';
+  }
+  return entryYear < currYear || (entryYear === currYear && entryMonth <= currMonth)
+    ? 'paid'
+    : 'pending';
+}
+
 export type CardColorHint = 'mercadopago' | 'bbva' | 'paid_history' | 'other';
 
 export interface ParsedExcelCardPurchase {
@@ -232,10 +252,32 @@ export function parseAmountNumber(val: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+const FIXED_CREDENTIAL_OR_NOTE_PATTERNS = [
+  /\S+@\S+\.\S+/,
+  /^https?:\/\//i,
+  /^(cuenta|usuario|user|clave|contrase[ñn]a|pass(word)?|nis|link|web)\b/i,
+  /^n[°º]?\s*(de\s+)?(cliente|cuenta|servicio|medidor)\b/i,
+];
+
 function isIgnoredRowLabel(name: string): boolean {
   const clean = name.trim();
   if (!clean) return true;
   return IGNORE_ROW_NAMES.some((re) => re.test(clean));
+}
+
+function isLikelyCredentialOrNoteRow(name: string): boolean {
+  const clean = name.trim();
+  if (FIXED_CREDENTIAL_OR_NOTE_PATTERNS.some((re) => re.test(clean))) return true;
+  if (
+    !/\s/.test(clean) &&
+    clean.length >= 8 &&
+    /[a-z]/.test(clean) &&
+    /[A-Z]/.test(clean) &&
+    /\d/.test(clean)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isCarryOverDescription(desc: string): boolean {
@@ -485,7 +527,7 @@ function parseFixedSheet(sheet: RawSheetData, year: number): ParsedExcelFixedRow
     const row = sheet.rows[r];
     if (!row) continue;
     const name = normalizeText(row[0]);
-    if (isIgnoredRowLabel(name)) continue;
+    if (isIgnoredRowLabel(name) || isLikelyCredentialOrNoteRow(name)) continue;
 
     const monthlyAmounts: { month: number; amountMinorUnits: number }[] = [];
     for (const mc of monthCols) {
