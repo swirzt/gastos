@@ -9,15 +9,19 @@ import { provideRouter } from '@angular/router';
 import { provideServiceWorker } from '@angular/service-worker';
 import { routes } from './app.routes';
 import { FinanceStoreService } from './core/services/finance-store.service';
+import { SyncService } from './core/services/sync.service';
 import { ThemeService } from './core/services/theme.service';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
-    provideAppInitializer(() => {
+    provideAppInitializer(async () => {
       inject(ThemeService);
-      return inject(FinanceStoreService).init();
+      const store = inject(FinanceStoreService);
+      const sync = inject(SyncService);
+      await store.init();
+      sync.triggerBackgroundSync(0);
     }),
     provideServiceWorker('ngsw-worker.js', {
       enabled: !isDevMode(),

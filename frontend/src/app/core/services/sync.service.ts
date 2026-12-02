@@ -83,6 +83,7 @@ export class SyncService {
   readonly lastError = signal<string | null>(null);
   readonly lastSummary = signal<string | null>(null);
   readonly online = signal<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  private lastAutoSyncMs = 0;
 
   readonly isAuthenticated = computed(() => {
     const s = this.session();
@@ -112,12 +113,26 @@ export class SyncService {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         this.online.set(true);
-        if (this.isAuthenticated() && this.store.pendingSyncCount() > 0) {
-          void this.syncNow();
-        }
+        this.triggerBackgroundSync(0);
       });
       window.addEventListener('offline', () => this.online.set(false));
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          this.triggerBackgroundSync(30_000);
+        }
+      });
+    }
+  }
+
+  /** Lanza un sync incremental silencioso en segundo plano (sin bloquear el arranque offline). */
+  triggerBackgroundSync(minIntervalMs = 30_000): void {
+    if (!this.isAuthenticated() || !this.online() || this.syncing()) return;
+    const now = Date.now();
+    if (minIntervalMs > 0 && now - this.lastAutoSyncMs < minIntervalMs) return;
+    this.lastAutoSyncMs = now;
+    void this.syncNow().catch(() => {});
   }
 
   setApiBaseUrl(url: string): void {
@@ -313,7 +328,14 @@ export class SyncService {
       if (!incoming?.length) return;
       for (const row of incoming) {
         const local = await table.get(row.id);
-        if (!local || row.updatedAtUtc >= local.updatedAtUtc) {
+        const incomingMs = Date.parse(row.updatedAtUtc);
+        const localMs = local ? Date.parse(local.updatedAtUtc) : -Infinity;
+        const isNewerOrEqual =
+          !local ||
+          (Number.isFinite(incomingMs) && Number.isFinite(localMs)
+            ? incomingMs >= localMs
+            : row.updatedAtUtc >= local.updatedAtUtc);
+        if (isNewerOrEqual) {
           await table.put(row);
           merged++;
         }
