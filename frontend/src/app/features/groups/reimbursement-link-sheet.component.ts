@@ -8,6 +8,7 @@ import {
   fromMinorUnits,
   todayIso,
   toMinorUnits,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
@@ -215,7 +216,7 @@ export interface ReimbursementLinkSheetData {
               required
               name="amount"
               [ngModel]="amountInput()"
-              (ngModelChange)="amountInput.set($event)"
+              (ngModelChange)="amountInput.set(parseNullable($event))"
               placeholder="0,00"
               class="w-full bg-transparent text-3xl font-bold tabular-nums outline-none border-0"
               style="color: var(--m3-on-surface)"
@@ -334,10 +335,14 @@ export class ReimbursementLinkSheetComponent {
 
   readonly currency = signal<CurrencyCode>(this.data?.suggestedCurrency ?? 'ARS');
   readonly amountInput = signal<number | null>(
-    this.data?.suggestedAmountMinorUnits
+    this.data?.suggestedAmountMinorUnits && this.data.suggestedAmountMinorUnits > 0
       ? fromMinorUnits(this.data.suggestedAmountMinorUnits)
       : null,
   );
+
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
   readonly personName = signal<string>('');
   readonly date = signal<string>(todayIso());
   readonly description = signal<string>(this.data?.suggestedDescription ?? 'Devolución');

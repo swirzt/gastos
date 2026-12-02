@@ -1,13 +1,14 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   type CategoryFlow,
   type ExchangeRateType,
   type OriginKind,
   PASTEL_SWATCHES,
   type ThemeMode,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { ExchangeRateService } from '../../core/services/exchange-rate.service';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
@@ -49,7 +50,21 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
       <!-- TAB 1: CATEGORIES -->
       @if (activeTab() === 'categories') {
         <div class="m3-card p-4 space-y-3">
-          <h2 class="text-sm font-bold">Nueva categoría</h2>
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold">
+              {{ editingCatId() ? 'Editar categoría' : 'Nueva categoría' }}
+            </h2>
+            @if (editingCatId()) {
+              <button
+                type="button"
+                (click)="cancelEditCategory()"
+                class="text-xs font-semibold bg-transparent border-0 cursor-pointer"
+                style="color: var(--m3-on-surface-var)"
+              >
+                Cancelar
+              </button>
+            }
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <input
               type="text"
@@ -90,18 +105,18 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               class="rounded-full px-4 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
               style="background: var(--m3-primary); color: var(--m3-primary-fg)"
             >
-              + Agregar
+              {{ editingCatId() ? 'Guardar cambios' : '+ Agregar' }}
             </button>
           </div>
         </div>
 
         <div class="m3-card divide-y" style="border-color: var(--m3-outline)">
-          @for (cat of store.categories(); track cat.id) {
-            <div class="flex items-center justify-between px-4 py-3">
-              <div class="flex items-center gap-3">
-                <span class="h-3.5 w-3.5 rounded-full" [style.background]="cat.color"></span>
-                <div>
-                  <div class="text-sm font-semibold" [class.line-through]="cat.archived" [class.opacity-50]="cat.archived">
+          @for (cat of visibleCategories(); track cat.id) {
+            <div class="flex items-center justify-between gap-2 px-4 py-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="h-3.5 w-3.5 rounded-full shrink-0" [style.background]="cat.color"></span>
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold truncate" [class.line-through]="cat.archived" [class.opacity-50]="cat.archived">
                     {{ cat.name }}
                   </div>
                   <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
@@ -109,29 +124,53 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                (click)="store.toggleArchiveCategory(cat.id)"
-                class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer"
-                style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
-              >
-                {{ cat.archived ? 'Restaurar' : 'Archivar' }}
-              </button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  (click)="startEditCategory(cat.id)"
+                  class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer"
+                  style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+                >
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  (click)="store.toggleArchiveCategory(cat.id)"
+                  class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer"
+                  style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                >
+                  {{ cat.archived ? 'Restaurar' : 'Archivar' }}
+                </button>
+              </div>
             </div>
           }
         </div>
       }
 
-      <!-- TAB 2: ORIGINS -->
+      <!-- TAB 2: BILLETERAS / ORÍGENES -->
       @if (activeTab() === 'origins') {
         <div class="m3-card p-4 space-y-3">
-          <h2 class="text-sm font-bold">Nuevo origen / billetera</h2>
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold">
+              {{ editingOriginId() ? 'Editar billetera / cuenta' : 'Nueva billetera / cuenta' }}
+            </h2>
+            @if (editingOriginId()) {
+              <button
+                type="button"
+                (click)="cancelEditOrigin()"
+                class="text-xs font-semibold bg-transparent border-0 cursor-pointer"
+                style="color: var(--m3-on-surface-var)"
+              >
+                Cancelar
+              </button>
+            }
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <input
               type="text"
               [ngModel]="newOriginName()"
               (ngModelChange)="newOriginName.set($event)"
-              placeholder="Ej: Santander, Lemon..."
+              placeholder="Ej: MercadoPago, Ualá, Brubank, Galicia..."
               class="sm:col-span-2 rounded-2xl px-3.5 py-2 text-sm outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
             />
@@ -188,13 +227,13 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               class="rounded-full px-4 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
               style="background: var(--m3-primary); color: var(--m3-primary-fg)"
             >
-              + Agregar
+              {{ editingOriginId() ? 'Guardar cambios' : '+ Agregar' }}
             </button>
           </div>
         </div>
 
         <div class="m3-card divide-y" style="border-color: var(--m3-outline)">
-          @for (o of store.origins(); track o.id) {
+          @for (o of visibleOrigins(); track o.id) {
             <div class="flex items-center justify-between px-4 py-3 gap-2">
               <div class="flex items-center gap-3 min-w-0">
                 <span class="h-3.5 w-3.5 rounded-full shrink-0" [style.background]="o.color"></span>
@@ -209,14 +248,24 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                (click)="store.toggleArchiveOrigin(o.id)"
-                class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer shrink-0"
-                style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
-              >
-                {{ o.archived ? 'Restaurar' : 'Archivar' }}
-              </button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  (click)="startEditOrigin(o.id)"
+                  class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer"
+                  style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+                >
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  (click)="store.toggleArchiveOrigin(o.id)"
+                  class="rounded-full px-3 py-1 text-xs font-semibold border-0 cursor-pointer"
+                  style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                >
+                  {{ o.archived ? 'Restaurar' : 'Archivar' }}
+                </button>
+              </div>
             </div>
           }
         </div>
@@ -258,8 +307,8 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
                 min="1"
                 max="31"
                 [ngModel]="newCardClosing()"
-                (ngModelChange)="newCardClosing.set(+$event)"
-                placeholder="Día cierre"
+                (ngModelChange)="newCardClosing.set(parseNullable($event))"
+                placeholder="28"
                 class="w-full rounded-2xl px-3 py-2 text-sm outline-none"
                 style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
               />
@@ -273,8 +322,8 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
                 min="1"
                 max="31"
                 [ngModel]="newCardDue()"
-                (ngModelChange)="newCardDue.set(+$event)"
-                placeholder="Día venc."
+                (ngModelChange)="newCardDue.set(parseNullable($event))"
+                placeholder="10"
                 class="w-full rounded-2xl px-3 py-2 text-sm outline-none"
                 style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
               />
@@ -306,7 +355,7 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
         </div>
 
         <div class="m3-card divide-y" style="border-color: var(--m3-outline)">
-          @for (card of store.creditCards(); track card.id) {
+          @for (card of visibleCards(); track card.id) {
             <div class="flex items-center justify-between gap-2 px-4 py-3">
               <div class="flex items-center gap-3 min-w-0">
                 <span class="h-3.5 w-3.5 rounded-full shrink-0" [style.background]="card.color"></span>
@@ -388,7 +437,7 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               step="1"
               min="0"
               [ngModel]="manualOverrideInput()"
-              (ngModelChange)="manualOverrideInput.set($event)"
+              (ngModelChange)="manualOverrideInput.set(parseNullable($event))"
               placeholder="Override manual opcional (ej. 1520)"
               class="flex-1 rounded-2xl px-3.5 py-2 text-xs outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
@@ -649,17 +698,28 @@ export class SettingsComponent {
   readonly fx = inject(ExchangeRateService);
   readonly theme = inject(ThemeService);
   readonly sync = inject(SyncService);
+  private readonly route = inject(ActivatedRoute);
   private readonly snack = inject(MatSnackBar);
 
   readonly swatches = PASTEL_SWATCHES;
-  readonly activeTab = signal<SettingsTab>('categories');
+  readonly activeTab = signal<SettingsTab>(this.resolveInitialTab());
 
   readonly tabs: { id: SettingsTab; label: string }[] = [
     { id: 'categories', label: 'Categorías' },
-    { id: 'origins', label: 'Orígenes' },
+    { id: 'origins', label: 'Billeteras' },
     { id: 'cards', label: 'Tarjetas' },
     { id: 'general', label: 'General' },
   ];
+
+  readonly visibleCategories = computed(() =>
+    this.store.categories().filter((c) => !c.deletedAtUtc),
+  );
+  readonly visibleOrigins = computed(() =>
+    this.store.origins().filter((o) => !o.deletedAtUtc),
+  );
+  readonly visibleCards = computed(() =>
+    this.store.creditCards().filter((c) => !c.deletedAtUtc),
+  );
 
   readonly dollarTypes: { value: ExchangeRateType; label: string }[] = [
     { value: 'bolsa', label: 'MEP' },
@@ -676,11 +736,13 @@ export class SettingsComponent {
   ];
 
   // Category form
+  readonly editingCatId = signal<string | null>(null);
   readonly newCatName = signal('');
   readonly newCatFlow = signal<CategoryFlow>('out');
   readonly newCatColor = signal(PASTEL_SWATCHES[0]);
 
-  // Origin form
+  // Origin / Wallet form
+  readonly editingOriginId = signal<string | null>(null);
   readonly newOriginName = signal('');
   readonly newOriginKind = signal<OriginKind>('digital');
   readonly newOriginUsd = signal(false);
@@ -690,8 +752,8 @@ export class SettingsComponent {
   // Card form
   readonly editingCardId = signal<string | null>(null);
   readonly newCardName = signal('');
-  readonly newCardClosing = signal(28);
-  readonly newCardDue = signal(10);
+  readonly newCardClosing = signal<number | null>(null);
+  readonly newCardDue = signal<number | null>(null);
   readonly newCardColor = signal(PASTEL_SWATCHES[5]);
 
   // Dollar manual override
@@ -707,20 +769,72 @@ export class SettingsComponent {
   readonly authDisplayName = signal<string>('');
   readonly authLoading = signal<boolean>(false);
 
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
+
+  private resolveInitialTab(): SettingsTab {
+    const tab = this.route.snapshot.queryParamMap.get('tab');
+    if (tab === 'origins' || tab === 'billeteras') return 'origins';
+    if (tab === 'cards' || tab === 'tarjetas') return 'cards';
+    if (tab === 'general') return 'general';
+    return 'categories';
+  }
+
+  startEditCategory(catId: string): void {
+    const cat = this.store.categoriesMap().get(catId);
+    if (!cat) return;
+    this.editingCatId.set(cat.id);
+    this.newCatName.set(cat.name);
+    this.newCatFlow.set(cat.defaultFlow);
+    this.newCatColor.set(cat.color);
+  }
+
+  cancelEditCategory(): void {
+    this.editingCatId.set(null);
+    this.newCatName.set('');
+    this.newCatFlow.set('out');
+    this.newCatColor.set(PASTEL_SWATCHES[0]);
+  }
+
   async addCategory(): Promise<void> {
     if (!this.newCatName().trim()) return;
+    const isEdit = Boolean(this.editingCatId());
     await this.store.saveCategory({
+      id: this.editingCatId() ?? undefined,
       name: this.newCatName(),
       defaultFlow: this.newCatFlow(),
       color: this.newCatColor(),
     });
-    this.newCatName.set('');
-    this.snack.open('Categoría agregada', 'OK', { duration: 1800 });
+    this.cancelEditCategory();
+    this.snack.open(isEdit ? 'Categoría actualizada' : 'Categoría agregada', 'OK', { duration: 1800 });
+  }
+
+  startEditOrigin(originId: string): void {
+    const o = this.store.originsMap().get(originId);
+    if (!o) return;
+    this.editingOriginId.set(o.id);
+    this.newOriginName.set(o.name);
+    this.newOriginKind.set(o.kind);
+    this.newOriginUsd.set(o.supportsUsd);
+    this.newOriginReconcile.set(o.includeInReconciliation);
+    this.newOriginColor.set(o.color);
+  }
+
+  cancelEditOrigin(): void {
+    this.editingOriginId.set(null);
+    this.newOriginName.set('');
+    this.newOriginKind.set('digital');
+    this.newOriginUsd.set(false);
+    this.newOriginReconcile.set(true);
+    this.newOriginColor.set(PASTEL_SWATCHES[3]);
   }
 
   async addOrigin(): Promise<void> {
     if (!this.newOriginName().trim()) return;
+    const isEdit = Boolean(this.editingOriginId());
     await this.store.saveOrigin({
+      id: this.editingOriginId() ?? undefined,
       name: this.newOriginName(),
       kind: this.newOriginKind(),
       supportsArs: true,
@@ -728,8 +842,8 @@ export class SettingsComponent {
       includeInReconciliation: this.newOriginReconcile(),
       color: this.newOriginColor(),
     });
-    this.newOriginName.set('');
-    this.snack.open('Origen agregado', 'OK', { duration: 1800 });
+    this.cancelEditOrigin();
+    this.snack.open(isEdit ? 'Billetera actualizada' : 'Billetera agregada', 'OK', { duration: 1800 });
   }
 
   startEditCard(cardId: string): void {
@@ -745,8 +859,8 @@ export class SettingsComponent {
   cancelEditCard(): void {
     this.editingCardId.set(null);
     this.newCardName.set('');
-    this.newCardClosing.set(28);
-    this.newCardDue.set(10);
+    this.newCardClosing.set(null);
+    this.newCardDue.set(null);
   }
 
   async addCard(): Promise<void> {
@@ -756,8 +870,8 @@ export class SettingsComponent {
       id: this.editingCardId() ?? undefined,
       name: this.newCardName(),
       color: this.newCardColor(),
-      closingDay: this.newCardClosing(),
-      dueDay: this.newCardDue(),
+      closingDay: this.newCardClosing() ?? 28,
+      dueDay: this.newCardDue() ?? 10,
       supportsArs: true,
       supportsUsd: true,
     });

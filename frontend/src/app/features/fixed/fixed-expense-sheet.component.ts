@@ -12,6 +12,7 @@ import {
   getCardDatesForMonth,
   PASTEL_SWATCHES,
   toMinorUnits,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import {
@@ -300,8 +301,8 @@ export interface FixedExpenseSheetData {
               min="0"
               name="defaultAmount"
               [ngModel]="defaultAmountInput()"
-              (ngModelChange)="defaultAmountInput.set($event)"
-              placeholder="Opcional"
+              (ngModelChange)="defaultAmountInput.set(parseNullable($event))"
+              placeholder="0,00"
               class="w-full rounded-2xl px-3.5 py-2.5 text-sm font-bold tabular-nums outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
             />
@@ -316,7 +317,7 @@ export interface FixedExpenseSheetData {
               max="31"
               name="dueDay"
               [ngModel]="dueDayInput()"
-              (ngModelChange)="dueDayInput.set($event)"
+              (ngModelChange)="dueDayInput.set(parseNullable($event))"
               [placeholder]="paymentMode() === 'credit_card' ? 'Ej: 27' : 'Ej: 10'"
               class="w-full rounded-2xl px-3.5 py-2.5 text-sm font-bold tabular-nums outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
@@ -428,11 +429,16 @@ export class FixedExpenseSheetComponent {
       null,
   );
   readonly defaultAmountInput = signal<number | null>(
-    this.data?.expense?.defaultAmountMinorUnits != null
+    this.data?.expense?.defaultAmountMinorUnits != null &&
+      this.data.expense.defaultAmountMinorUnits > 0
       ? fromMinorUnits(this.data.expense.defaultAmountMinorUnits)
       : null,
   );
   readonly dueDayInput = signal<number | null>(this.data?.expense?.dueDay ?? null);
+
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
   readonly notes = signal<string>(this.data?.expense?.notes ?? '');
   readonly active = signal<boolean>(this.data?.expense?.active ?? true);
 

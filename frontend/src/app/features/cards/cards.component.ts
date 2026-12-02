@@ -8,6 +8,7 @@ import {
   formatMonthLabel,
   formatShortMonthYear,
   getCardDatesForMonth,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { ExchangeRateService } from '../../core/services/exchange-rate.service';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
@@ -348,7 +349,8 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                           min="1"
                           max="31"
                           [ngModel]="editClosingDay()"
-                          (ngModelChange)="editClosingDay.set(+$event)"
+                          (ngModelChange)="editClosingDay.set(parseNullable($event))"
+                          placeholder="28"
                           class="w-full rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums outline-none"
                           style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
                         />
@@ -362,7 +364,8 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                           min="1"
                           max="31"
                           [ngModel]="editDueDay()"
-                          (ngModelChange)="editDueDay.set(+$event)"
+                          (ngModelChange)="editDueDay.set(parseNullable($event))"
+                          placeholder="10"
                           class="w-full rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums outline-none"
                           style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
                         />
@@ -871,8 +874,12 @@ export class CardsComponent {
   readonly purchaseCardFilter = signal<string>('');
 
   readonly editingDatesCardId = signal<string | null>(null);
-  readonly editClosingDay = signal<number>(28);
-  readonly editDueDay = signal<number>(10);
+  readonly editClosingDay = signal<number | null>(28);
+  readonly editDueDay = signal<number | null>(10);
+
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
 
   readonly dollarRate = computed(() => this.store.effectiveDollarRate());
 
@@ -1092,12 +1099,14 @@ export class CardsComponent {
   }
 
   async saveCardDates(cardId: string, applyAsDefault: boolean): Promise<void> {
+    const card = this.store.creditCardsMap().get(cardId);
+    const fallback = card ? this.cardDates(card) : { closingDay: 28, dueDay: 10 };
     await this.store.saveCardStatementDates(
       cardId,
       this.selectedYear(),
       this.selectedMonth(),
-      this.editClosingDay(),
-      this.editDueDay(),
+      this.editClosingDay() ?? fallback.closingDay,
+      this.editDueDay() ?? fallback.dueDay,
       applyAsDefault,
     );
     this.editingDatesCardId.set(null);

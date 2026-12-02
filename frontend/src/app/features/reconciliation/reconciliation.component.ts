@@ -1,12 +1,16 @@
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { RouterLink } from '@angular/router';
 import {
   firstDayOfNextMonth,
   fromMinorUnits,
+  type OriginKind,
+  PASTEL_SWATCHES,
   type ReconciliationItem,
   todayIso,
   toMinorUnits,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
@@ -15,7 +19,7 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
 @Component({
   selector: 'app-reconciliation',
   standalone: true,
-  imports: [FormsModule, AppIconComponent, MoneyDisplayComponent],
+  imports: [FormsModule, RouterLink, AppIconComponent, MoneyDisplayComponent],
   template: `
     <div class="space-y-5">
       <div class="hidden md:block">
@@ -58,8 +62,26 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
 
       <!-- Wallet Inputs -->
       <div class="m3-card p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-bold">Saldos reales por billetera</h2>
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h2 class="text-sm font-bold">Saldos reales por billetera</h2>
+            <button
+              type="button"
+              (click)="addingWallet.set(!addingWallet())"
+              class="rounded-full px-2.5 py-1 text-[11px] font-bold border-0 cursor-pointer"
+              style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+            >
+              {{ addingWallet() ? 'Cancelar' : '+ Agregar billetera' }}
+            </button>
+            <a
+              routerLink="/configuracion"
+              [queryParams]="{ tab: 'origins' }"
+              class="text-[11px] font-semibold no-underline"
+              style="color: var(--m3-primary)"
+            >
+              Gestionar →
+            </a>
+          </div>
           <input
             type="date"
             [ngModel]="date()"
@@ -68,6 +90,52 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
             style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
           />
         </div>
+
+        @if (addingWallet()) {
+          <div
+            class="rounded-2xl p-3 space-y-2.5"
+            style="background: var(--m3-surface-low); border: 1px solid var(--m3-outline)"
+          >
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                [ngModel]="newWalletName()"
+                (ngModelChange)="newWalletName.set($event)"
+                placeholder="Ej: Ualá, Naranja X, Brubank, Galicia..."
+                class="sm:col-span-2 rounded-xl px-3 py-2 text-xs font-medium outline-none"
+                style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+              />
+              <select
+                [ngModel]="newWalletKind()"
+                (ngModelChange)="newWalletKind.set($event)"
+                class="rounded-xl px-2.5 py-2 text-xs font-semibold outline-none"
+                style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+              >
+                <option value="digital">Billetera digital</option>
+                <option value="bank">Banco</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  [ngModel]="newWalletUsd()"
+                  (ngModelChange)="newWalletUsd.set($event)"
+                />
+                Soporta USD
+              </label>
+              <button
+                type="button"
+                (click)="createQuickWallet()"
+                [disabled]="!newWalletName().trim()"
+                class="rounded-full px-3.5 py-1.5 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
+                style="background: var(--m3-primary); color: var(--m3-primary-fg)"
+              >
+                Guardar billetera
+              </button>
+            </div>
+          </div>
+        }
 
         <div class="space-y-2.5">
           @for (origin of store.reconciliationOrigins(); track origin.id) {
@@ -85,8 +153,9 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
                   type="number"
                   inputmode="decimal"
                   step="0.01"
-                  [ngModel]="walletValues()[origin.id] ?? 0"
+                  [ngModel]="walletValues()[origin.id] ?? null"
                   (ngModelChange)="setWalletValue(origin.id, $event)"
+                  placeholder="0,00"
                   class="w-full rounded-xl px-2.5 py-1.5 text-right text-sm font-bold tabular-nums outline-none"
                   style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
                 />
@@ -181,8 +250,12 @@ export class ReconciliationComponent {
   private readonly snack = inject(MatSnackBar);
 
   readonly date = signal(todayIso());
-  readonly walletValues = signal<Record<string, number>>({});
+  readonly walletValues = signal<Record<string, number | null>>({});
   readonly fciOriginId = signal<string>('');
+  readonly addingWallet = signal(false);
+  readonly newWalletName = signal('');
+  readonly newWalletKind = signal<OriginKind>('digital');
+  readonly newWalletUsd = signal(false);
 
   private initialized = false;
 
@@ -197,10 +270,13 @@ export class ReconciliationComponent {
       }
 
       if (!this.initialized && origins.length > 0) {
-        const initial: Record<string, number> = {};
+        const initial: Record<string, number | null> = {};
         for (const o of origins) {
           const prev = latest?.items.find((i) => i.originId === o.id);
-          initial[o.id] = prev ? fromMinorUnits(prev.actualAmountMinorUnits) : 0;
+          initial[o.id] =
+            prev && prev.actualAmountMinorUnits !== 0
+              ? fromMinorUnits(prev.actualAmountMinorUnits)
+              : null;
         }
         this.walletValues.set(initial);
         this.initialized = true;
@@ -231,12 +307,32 @@ export class ReconciliationComponent {
       .slice(0, 12),
   );
 
-  setWalletValue(originId: string, raw: number | string): void {
-    const num = Number(raw);
+  setWalletValue(originId: string, raw: number | string | null): void {
+    const parsed = toNullableNumber(raw);
     this.walletValues.update((prev) => ({
       ...prev,
-      [originId]: Number.isFinite(num) ? num : 0,
+      [originId]: parsed,
     }));
+  }
+
+  async createQuickWallet(): Promise<void> {
+    const name = this.newWalletName().trim();
+    if (!name) return;
+    const color =
+      PASTEL_SWATCHES[this.store.origins().length % PASTEL_SWATCHES.length];
+    const created = await this.store.saveOrigin({
+      name,
+      kind: this.newWalletKind(),
+      supportsArs: true,
+      supportsUsd: this.newWalletUsd(),
+      includeInReconciliation: true,
+      color,
+    });
+    this.walletValues.update((prev) => ({ ...prev, [created.id]: null }));
+    this.newWalletName.set('');
+    this.newWalletUsd.set(false);
+    this.addingWallet.set(false);
+    this.snack.open(`Billetera "${created.name}" agregada`, 'OK', { duration: 2000 });
   }
 
   async saveSnapshot(isMonthClose: boolean): Promise<void> {

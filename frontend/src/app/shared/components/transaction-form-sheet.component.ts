@@ -5,8 +5,11 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import {
   type CurrencyCode,
   fromMinorUnits,
+  type OriginKind,
+  PASTEL_SWATCHES,
   todayIso,
   toMinorUnits,
+  toNullableNumber,
   type Transaction,
   type TransactionType,
 } from '../../core/models/finance.models';
@@ -116,7 +119,7 @@ export interface TransactionSheetData {
               required
               name="amount"
               [ngModel]="amountInput()"
-              (ngModelChange)="amountInput.set($event)"
+              (ngModelChange)="amountInput.set(parseNullable($event))"
               placeholder="0,00"
               class="w-full bg-transparent text-3xl font-bold tabular-nums outline-none border-0"
               style="color: var(--m3-on-surface)"
@@ -149,7 +152,7 @@ export interface TransactionSheetData {
                   required
                   name="destAmount"
                   [ngModel]="destinationAmountInput()"
-                  (ngModelChange)="destinationAmountInput.set($event)"
+                  (ngModelChange)="destinationAmountInput.set(parseNullable($event))"
                   placeholder="0,00"
                   class="w-full bg-transparent text-2xl font-bold tabular-nums outline-none border-0"
                   style="color: var(--m3-on-surface)"
@@ -223,9 +226,54 @@ export interface TransactionSheetData {
 
         <!-- Origin chips -->
         <div>
-          <label class="mb-1.5 block text-xs font-semibold" style="color: var(--m3-on-surface-var)">
-            {{ type() === 'transfer' ? 'Desde (origen)' : type() === 'exchange' ? 'Cuenta origen' : 'Origen / Billetera' }}
-          </label>
+          <div class="mb-1.5 flex items-center justify-between">
+            <label class="text-xs font-semibold" style="color: var(--m3-on-surface-var)">
+              {{ type() === 'transfer' ? 'Desde (origen)' : type() === 'exchange' ? 'Cuenta origen' : 'Billetera / Cuenta' }}
+            </label>
+            <button
+              type="button"
+              (click)="addingOrigin.set(!addingOrigin())"
+              class="text-[11px] font-bold bg-transparent border-0 cursor-pointer"
+              style="color: var(--m3-primary)"
+            >
+              {{ addingOrigin() ? 'Cancelar' : '+ Nueva billetera' }}
+            </button>
+          </div>
+
+          @if (addingOrigin()) {
+            <div class="mb-2 flex gap-1.5 flex-wrap">
+              <input
+                type="text"
+                name="newOriginName"
+                [ngModel]="newOriginName()"
+                (ngModelChange)="newOriginName.set($event)"
+                placeholder="Ej: Ualá, Naranja X, Galicia..."
+                class="flex-1 min-w-[140px] rounded-2xl px-3 py-1.5 text-xs outline-none"
+                style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+              />
+              <select
+                name="newOriginKind"
+                [ngModel]="newOriginKind()"
+                (ngModelChange)="newOriginKind.set($event)"
+                class="rounded-2xl px-2.5 py-1.5 text-xs font-semibold outline-none"
+                style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+              >
+                <option value="digital">Billetera</option>
+                <option value="bank">Banco</option>
+                <option value="cash">Efectivo</option>
+              </select>
+              <button
+                type="button"
+                (click)="createQuickOrigin()"
+                [disabled]="!newOriginName().trim()"
+                class="rounded-full px-3.5 py-1.5 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
+                style="background: var(--m3-primary); color: var(--m3-primary-fg)"
+              >
+                Crear
+              </button>
+            </div>
+          }
+
           <div class="flex flex-wrap gap-1.5">
             @for (origin of availableOrigins(); track origin.id) {
               <button
@@ -369,13 +417,43 @@ export class TransactionFormSheetComponent {
   );
   readonly currency = signal<CurrencyCode>(this.data?.transaction?.currency ?? 'ARS');
   readonly amountInput = signal<number | null>(
-    this.data?.transaction ? fromMinorUnits(this.data.transaction.amountMinorUnits) : null,
+    this.data?.transaction && this.data.transaction.amountMinorUnits > 0
+      ? fromMinorUnits(this.data.transaction.amountMinorUnits)
+      : null,
   );
   readonly destinationAmountInput = signal<number | null>(
-    this.data?.transaction?.destinationAmountMinorUnits != null
+    this.data?.transaction?.destinationAmountMinorUnits != null &&
+      this.data.transaction.destinationAmountMinorUnits > 0
       ? fromMinorUnits(this.data.transaction.destinationAmountMinorUnits)
       : null,
   );
+  readonly addingOrigin = signal<boolean>(false);
+  readonly newOriginName = signal<string>('');
+  readonly newOriginKind = signal<OriginKind>('digital');
+
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
+
+  async createQuickOrigin(): Promise<void> {
+    const name = this.newOriginName().trim();
+    if (!name) return;
+    const kind = this.currency() === 'USD' && this.newOriginKind() === 'cash' ? 'digital' : this.newOriginKind();
+    const color =
+      PASTEL_SWATCHES[this.store.origins().length % PASTEL_SWATCHES.length];
+    const created = await this.store.saveOrigin({
+      name,
+      kind,
+      supportsArs: true,
+      supportsUsd: this.currency() === 'USD' || kind === 'bank',
+      includeInReconciliation: kind !== 'cash',
+      color,
+    });
+    this.originId.set(created.id);
+    this.newOriginName.set('');
+    this.addingOrigin.set(false);
+    this.snack.open(`Billetera "${created.name}" creada`, 'OK', { duration: 1800 });
+  }
   readonly description = signal<string>(this.data?.transaction?.description ?? '');
   readonly date = signal<string>(this.data?.transaction?.date ?? todayIso());
   readonly categoryId = signal<string | null>(

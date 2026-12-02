@@ -8,6 +8,7 @@ import {
   fromMinorUnits,
   todayIso,
   toMinorUnits,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import {
@@ -79,7 +80,8 @@ export interface PayStatementSheetData {
               min="0"
               name="arsAmount"
               [ngModel]="arsAmountInput()"
-              (ngModelChange)="arsAmountInput.set($event)"
+              (ngModelChange)="arsAmountInput.set(parseNullable($event))"
+              placeholder="0,00"
               class="w-full rounded-2xl px-3.5 py-2.5 text-sm font-bold tabular-nums outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
             />
@@ -95,7 +97,7 @@ export interface PayStatementSheetData {
               min="0"
               name="bankTaxes"
               [ngModel]="bankTaxesInput()"
-              (ngModelChange)="bankTaxesInput.set($event)"
+              (ngModelChange)="bankTaxesInput.set(parseNullable($event))"
               placeholder="0,00"
               class="w-full rounded-2xl px-3.5 py-2.5 text-sm font-bold tabular-nums outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
@@ -138,7 +140,8 @@ export interface PayStatementSheetData {
                   min="0"
                   name="usdAmount"
                   [ngModel]="usdAmountInput()"
-                  (ngModelChange)="usdAmountInput.set($event)"
+                  (ngModelChange)="usdAmountInput.set(parseNullable($event))"
+                  placeholder="0,00"
                   class="w-full rounded-xl px-3 py-2 text-xs font-bold tabular-nums outline-none border-0"
                   style="background: var(--m3-surface); color: var(--m3-on-surface)"
                 />
@@ -169,7 +172,8 @@ export interface PayStatementSheetData {
                     min="0"
                     name="usdRate"
                     [ngModel]="usdRateInput()"
-                    (ngModelChange)="usdRateInput.set($event)"
+                    (ngModelChange)="usdRateInput.set(parseNullable($event))"
+                    placeholder="0,00"
                     class="w-full rounded-xl px-3 py-2 text-xs font-bold tabular-nums outline-none border-0"
                     style="background: var(--m3-surface); color: var(--m3-on-surface)"
                   />
@@ -286,15 +290,23 @@ export class PayStatementSheetComponent {
     return withUsd.length ? withUsd : list;
   });
 
-  readonly arsAmountInput = signal<number>(fromMinorUnits(this.statement.pendingArs));
+  readonly arsAmountInput = signal<number | null>(
+    this.statement.pendingArs > 0 ? fromMinorUnits(this.statement.pendingArs) : null,
+  );
   readonly bankTaxesInput = signal<number | null>(null);
   readonly usdMode = signal<'usd_account' | 'pesified' | 'none'>(
     this.statement.pendingUsd > 0 ? 'usd_account' : 'none',
   );
-  readonly usdAmountInput = signal<number>(fromMinorUnits(this.statement.pendingUsd));
-  readonly usdRateInput = signal<number>(
-    this.statement.dollarRateUsed || this.store.effectiveDollarRate().sell || 1200,
+  readonly usdAmountInput = signal<number | null>(
+    this.statement.pendingUsd > 0 ? fromMinorUnits(this.statement.pendingUsd) : null,
   );
+  readonly usdRateInput = signal<number | null>(
+    this.statement.dollarRateUsed || this.store.effectiveDollarRate().sell || null,
+  );
+
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
   readonly paymentDate = signal<string>(todayIso());
   readonly arsOriginId = signal<string>(this.pickDefaultArsOrigin());
   readonly usdOriginId = signal<string>(this.pickDefaultUsdOrigin());

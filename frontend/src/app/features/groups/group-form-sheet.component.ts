@@ -8,6 +8,7 @@ import {
   fromMinorUnits,
   todayIso,
   toMinorUnits,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
@@ -123,7 +124,7 @@ export interface GroupFormSheetData {
             min="0"
             name="expected"
             [ngModel]="expectedInput()"
-            (ngModelChange)="expectedInput.set($event)"
+            (ngModelChange)="expectedInput.set(parseNullable($event))"
             placeholder="Ej: 45000 (aparece en 'Me deben' hasta cobrarse)"
             class="w-full rounded-2xl px-3.5 py-2.5 text-sm font-bold tabular-nums outline-none"
             style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
@@ -165,11 +166,16 @@ export class GroupFormSheetComponent {
   readonly date = signal<string>(this.data?.group?.date ?? todayIso());
   readonly status = signal<ExpenseGroupStatus>(this.data?.group?.status ?? 'open');
   readonly expectedInput = signal<number | null>(
-    this.data?.group?.expectedReimbursementMinorUnits != null
+    this.data?.group?.expectedReimbursementMinorUnits != null &&
+      this.data.group.expectedReimbursementMinorUnits > 0
       ? fromMinorUnits(this.data.group.expectedReimbursementMinorUnits)
       : null,
   );
   readonly notes = signal<string>(this.data?.group?.notes ?? '');
+
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
 
   readonly canSubmit = computed(() => Boolean(this.name().trim()) && Boolean(this.date()));
 

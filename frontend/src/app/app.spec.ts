@@ -4,6 +4,7 @@ import {
   formatMoney,
   fromMinorUnits,
   toMinorUnits,
+  toNullableNumber,
 } from './core/models/finance.models';
 
 describe('finance.models helpers', () => {
@@ -23,5 +24,14 @@ describe('finance.models helpers', () => {
     expect(formatMoney(-900000, 'ARS')).toContain('-$ ');
     expect(formatMoney(12000, 'USD')).toContain('US$ ');
     expect(formatMoney(3000000, 'ARS', true)).toContain('+$ ');
+  });
+
+  it('converts empty numeric inputs to null without forcing 0', () => {
+    expect(toNullableNumber('')).toBeNull();
+    expect(toNullableNumber(null)).toBeNull();
+    expect(toNullableNumber(undefined)).toBeNull();
+    expect(toNullableNumber('0')).toBe(0);
+    expect(toNullableNumber(1234.5)).toBe(1234.5);
+    expect(toNullableNumber('4500.25')).toBe(4500.25);
   });
 });

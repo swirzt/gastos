@@ -10,6 +10,7 @@ import {
   fromMinorUnits,
   todayIso,
   toMinorUnits,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import {
@@ -144,7 +145,7 @@ export interface CardPurchaseSheetData {
               required
               name="amount"
               [ngModel]="amountInput()"
-              (ngModelChange)="amountInput.set($event)"
+              (ngModelChange)="amountInput.set(parseNullable($event))"
               placeholder="0,00"
               class="w-full bg-transparent text-3xl font-bold tabular-nums outline-none border-0"
               style="color: var(--m3-on-surface)"
@@ -180,7 +181,7 @@ export interface CardPurchaseSheetData {
               @for (preset of installmentPresets; track preset) {
                 <button
                   type="button"
-                  (click)="installmentsCount.set(preset)"
+                  (click)="installmentsCountInput.set(preset)"
                   class="rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
                   [style.background]="installmentsCount() === preset ? 'var(--m3-primary-container)' : 'var(--m3-surface-low)'"
                   [style.color]="installmentsCount() === preset ? 'var(--m3-on-primary-container)' : 'var(--m3-on-surface-var)'"
@@ -193,8 +194,9 @@ export interface CardPurchaseSheetData {
                 min="1"
                 max="60"
                 name="installmentsCount"
-                [ngModel]="installmentsCount()"
+                [ngModel]="installmentsCountInput()"
                 (ngModelChange)="setInstallmentsCount($event)"
+                placeholder="1"
                 class="w-16 rounded-full px-2.5 py-1.5 text-center text-xs font-bold tabular-nums outline-none"
                 style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
               />
@@ -222,8 +224,9 @@ export interface CardPurchaseSheetData {
                 min="2020"
                 max="2040"
                 name="firstYear"
-                [ngModel]="firstYear()"
-                (ngModelChange)="firstYear.set(+$event)"
+                [ngModel]="firstYearInput()"
+                (ngModelChange)="firstYearInput.set(parseNullable($event))"
+                [placeholder]="String(suggestedStartYear)"
                 class="rounded-2xl px-2.5 py-2 text-xs font-semibold tabular-nums outline-none"
                 style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
               />
@@ -391,15 +394,26 @@ export class CardPurchaseSheetComponent {
     return suggestFirstStatementMonth(todayIso(), card?.closingDay ?? 28);
   })();
 
+  readonly String = String;
+  readonly suggestedStartYear = this.suggestedStart.year;
+
   readonly creditCardId = signal<string>(this.initialCardId);
   readonly currency = signal<CurrencyCode>(this.data?.purchase?.currency ?? 'ARS');
   readonly inputMode = signal<'total' | 'per_installment'>('total');
   readonly amountInput = signal<number | null>(
-    this.data?.purchase ? fromMinorUnits(this.data.purchase.totalAmountMinorUnits) : null,
+    this.data?.purchase && this.data.purchase.totalAmountMinorUnits > 0
+      ? fromMinorUnits(this.data.purchase.totalAmountMinorUnits)
+      : null,
   );
   readonly description = signal<string>(this.data?.purchase?.description ?? '');
-  readonly installmentsCount = signal<number>(this.data?.purchase?.installmentsCount ?? 1);
-  readonly firstYear = signal<number>(this.suggestedStart.year);
+  readonly installmentsCountInput = signal<number | null>(
+    this.data?.purchase?.installmentsCount ?? 1,
+  );
+  readonly installmentsCount = computed(() =>
+    Math.max(1, Math.min(60, Math.floor(this.installmentsCountInput() ?? 1))),
+  );
+  readonly firstYearInput = signal<number | null>(this.suggestedStart.year);
+  readonly firstYear = computed(() => this.firstYearInput() ?? this.suggestedStart.year);
   readonly firstMonth = signal<number>(this.suggestedStart.month);
   readonly categoryId = signal<string | null>(
     this.data?.purchase?.categoryId ??
@@ -463,16 +477,23 @@ export class CardPurchaseSheetComponent {
       const card = this.store.creditCardsMap().get(cardId);
       if (card) {
         const suggested = suggestFirstStatementMonth(todayIso(), card.closingDay);
-        this.firstYear.set(suggested.year);
+        this.firstYearInput.set(suggested.year);
         this.firstMonth.set(suggested.month);
       }
     }
   }
 
-  setInstallmentsCount(val: number): void {
-    const parsed = Number(val);
-    if (!Number.isFinite(parsed)) return;
-    this.installmentsCount.set(Math.max(1, Math.min(60, Math.floor(parsed))));
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
+
+  setInstallmentsCount(val: unknown): void {
+    const parsed = toNullableNumber(val);
+    if (parsed == null) {
+      this.installmentsCountInput.set(null);
+      return;
+    }
+    this.installmentsCountInput.set(Math.max(1, Math.min(60, Math.floor(parsed))));
   }
 
   formatPreview(minor: number): string {

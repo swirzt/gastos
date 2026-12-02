@@ -38,7 +38,7 @@ import { AppIconComponent } from '../../shared/components/app-icon.component';
         </div>
         <div class="text-sm font-bold">Configuración</div>
         <p class="mt-1 text-xs leading-snug" style="color: var(--m3-on-surface-var)">
-          Categorías, orígenes, tarjetas, dólar API y backup JSON.
+          Categorías, billeteras, tarjetas, dólar API y backup JSON.
         </p>
       </a>
 

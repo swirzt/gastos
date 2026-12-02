@@ -262,6 +262,13 @@ export function fromMinorUnits(minorUnits: number): number {
   return minorUnits / 100;
 }
 
+/** Convierte el valor de un input numérico a `number | null` para que borrar el campo deje el placeholder visible en vez de insertar un 0. */
+export function toNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 export function formatMoney(
   minorUnits: number,
   currency: CurrencyCode = 'ARS',

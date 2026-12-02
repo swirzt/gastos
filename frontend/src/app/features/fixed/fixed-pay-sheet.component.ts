@@ -10,6 +10,7 @@ import {
   fromMinorUnits,
   todayIso,
   toMinorUnits,
+  toNullableNumber,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import {
@@ -105,7 +106,7 @@ export interface FixedPaySheetData {
                 min="0"
                 name="amount"
                 [ngModel]="amountInput()"
-                (ngModelChange)="amountInput.set($event)"
+                (ngModelChange)="amountInput.set(parseNullable($event))"
                 placeholder="0,00"
                 class="w-full bg-transparent text-3xl font-bold tabular-nums outline-none border-0"
                 style="color: var(--m3-on-surface)"
@@ -315,6 +316,10 @@ export class FixedPaySheetComponent {
   readonly amountInput = signal<number | null>(
     this.initialAmountMinor > 0 ? fromMinorUnits(this.initialAmountMinor) : null,
   );
+
+  parseNullable(val: unknown): number | null {
+    return toNullableNumber(val);
+  }
   readonly isPastPeriod = (() => {
     const now = new Date();
     const cy = now.getFullYear();
