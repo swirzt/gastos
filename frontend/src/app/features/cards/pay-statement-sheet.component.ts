@@ -18,6 +18,7 @@ import {
   pesifyUsdMinorUnits,
 } from '../../core/utils/phase2-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
+import { DecimalInputDirective } from '../../shared/directives/decimal-input.directive';
 
 export interface PayStatementSheetData {
   statement: CardStatementSummary;
@@ -26,7 +27,7 @@ export interface PayStatementSheetData {
 @Component({
   selector: 'app-pay-statement-sheet',
   standalone: true,
-  imports: [FormsModule, AppIconComponent],
+  imports: [FormsModule, AppIconComponent, DecimalInputDirective],
   template: `
     <div class="px-5 pb-6 pt-3 select-none">
       <div class="mx-auto mb-3 h-1 w-10 rounded-full" style="background: var(--m3-outline)"></div>
@@ -181,10 +182,8 @@ export interface PayStatementSheetData {
               }
             </label>
             <input
-              type="number"
-              inputmode="decimal"
-              step="0.01"
-              min="0"
+              type="text"
+              appDecimalInput
               name="bankTaxes"
               [ngModel]="bankTaxesInput()"
               (ngModelChange)="onBankTaxesManualChange($event)"
@@ -199,10 +198,8 @@ export interface PayStatementSheetData {
               Total ARS del resumen real (opc.)
             </label>
             <input
-              type="number"
-              inputmode="decimal"
-              step="0.01"
-              min="0"
+              type="text"
+              appDecimalInput
               name="bankTotalArs"
               [ngModel]="bankStatementTotalArsInput()"
               (ngModelChange)="onBankTotalArsChange($event)"
@@ -220,9 +217,9 @@ export interface PayStatementSheetData {
               Gastos menores / Peajes ($)
             </label>
             <input
-              type="number"
-              inputmode="decimal"
-              step="0.01"
+              type="text"
+              appDecimalInput
+              [allowNegative]="true"
               name="minorUntracked"
               [ngModel]="minorUntrackedInput()"
               (ngModelChange)="onMinorUntrackedManualChange($event)"
@@ -248,10 +245,8 @@ export interface PayStatementSheetData {
               Reintegro adicional a favor (-$)
             </label>
             <input
-              type="number"
-              inputmode="decimal"
-              step="0.01"
-              min="0"
+              type="text"
+              appDecimalInput
               name="extraCredit"
               [ngModel]="extraCreditInput()"
               (ngModelChange)="onExtraCreditChange($event)"
@@ -302,10 +297,8 @@ export interface PayStatementSheetData {
               <div>
                 <label class="mb-1 block text-[11px] font-semibold opacity-80">Monto USD</label>
                 <input
-                  type="number"
-                  inputmode="decimal"
-                  step="0.01"
-                  min="0"
+                  type="text"
+                  appDecimalInput
                   name="usdAmount"
                   [ngModel]="usdAmountInput()"
                   (ngModelChange)="onUsdAmountManualChange($event)"
@@ -334,10 +327,8 @@ export interface PayStatementSheetData {
                 <div>
                   <label class="mb-1 block text-[11px] font-semibold opacity-80">Cotización ($ / US$)</label>
                   <input
-                    type="number"
-                    inputmode="decimal"
-                    step="0.01"
-                    min="0"
+                    type="text"
+                    appDecimalInput
                     name="usdRate"
                     [ngModel]="usdRateInput()"
                     (ngModelChange)="onUsdRateChange($event)"
@@ -381,10 +372,8 @@ export interface PayStatementSheetData {
                         Monto percepción USD pagada en ARS ($)
                       </label>
                       <input
-                        type="number"
-                        inputmode="decimal"
-                        step="0.01"
-                        min="0"
+                        type="text"
+                        appDecimalInput
                         name="usdRefundableTax"
                         [ngModel]="usdRefundableTaxInput()"
                         (ngModelChange)="onUsdRefundableTaxChange($event)"

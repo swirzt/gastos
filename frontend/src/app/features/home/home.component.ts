@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { formatMonthLabel, type Transaction } from '../../core/models/finance.models';
 import { ExchangeRateService } from '../../core/services/exchange-rate.service';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
+import { NumberFormatService } from '../../core/services/number-format.service';
 import { PrivacyService } from '../../core/services/privacy.service';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 import { MoneyDisplayComponent } from '../../shared/components/money-display.component';
@@ -116,7 +117,7 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
             title="Actualizar cotización"
           >
             @if (dollarRate().sell > 0) {
-              <span>{{ dollarRate().label }} $ {{ dollarRate().sell.toLocaleString('es-AR') }}</span>
+              <span>{{ dollarRate().label }} $ {{ numberFormat.formatRate(dollarRate().sell) }}</span>
               <span class="opacity-75">· {{ fx.formatAge(dollarRate().fetchedAtUtc) }}</span>
             } @else {
               <span>Cotización USD</span>
@@ -302,6 +303,7 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
 export class HomeComponent {
   readonly store = inject(FinanceStoreService);
   readonly fx = inject(ExchangeRateService);
+  readonly numberFormat = inject(NumberFormatService);
   readonly privacy = inject(PrivacyService);
   private readonly bottomSheet = inject(MatBottomSheet);
 

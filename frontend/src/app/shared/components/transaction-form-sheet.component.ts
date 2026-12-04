@@ -4,6 +4,7 @@ import { MAT_BOTTOM_SHEET_DATA, MatBottomSheetRef } from '@angular/material/bott
 import { MatSnackBar } from '@angular/material/snack-bar';
 import {
   type CurrencyCode,
+  formatRate,
   fromMinorUnits,
   type OriginKind,
   PASTEL_SWATCHES,
@@ -14,6 +15,7 @@ import {
   type TransactionType,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
+import { DecimalInputDirective } from '../directives/decimal-input.directive';
 import { AppIconComponent } from './app-icon.component';
 
 export interface TransactionSheetData {
@@ -25,7 +27,7 @@ export interface TransactionSheetData {
 @Component({
   selector: 'app-transaction-form-sheet',
   standalone: true,
-  imports: [FormsModule, AppIconComponent],
+  imports: [FormsModule, AppIconComponent, DecimalInputDirective],
   template: `
     <div class="px-5 pb-6 pt-3 select-none">
       <!-- Handle -->
@@ -112,10 +114,8 @@ export interface TransactionSheetData {
               {{ currency() === 'USD' ? 'US$' : '$' }}
             </span>
             <input
-              type="number"
-              inputmode="decimal"
-              step="0.01"
-              min="0"
+              type="text"
+              appDecimalInput
               required
               name="amount"
               [ngModel]="amountInput()"
@@ -136,7 +136,7 @@ export interface TransactionSheetData {
                 </label>
                 @if (impliedRate() > 0) {
                   <span class="text-[11px] font-semibold" style="color: var(--m3-usd-fg)">
-                    Cotización: $ {{ impliedRate().toLocaleString('es-AR', { maximumFractionDigits: 2 }) }}
+                    Cotización: $ {{ formatRateValue(impliedRate()) }}
                   </span>
                 }
               </div>
@@ -145,10 +145,8 @@ export interface TransactionSheetData {
                   {{ destinationCurrency() === 'USD' ? 'US$' : '$' }}
                 </span>
                 <input
-                  type="number"
-                  inputmode="decimal"
-                  step="0.01"
-                  min="0"
+                  type="text"
+                  appDecimalInput
                   required
                   name="destAmount"
                   [ngModel]="destinationAmountInput()"
@@ -433,6 +431,10 @@ export class TransactionFormSheetComponent {
 
   parseNullable(val: unknown): number | null {
     return toNullableNumber(val);
+  }
+
+  formatRateValue(val: number): string {
+    return formatRate(val);
   }
 
   async createQuickOrigin(): Promise<void> {

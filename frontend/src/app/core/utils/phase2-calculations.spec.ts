@@ -18,6 +18,7 @@ import {
   getStatementBillingWindow,
   getSuggestedFixedAmount,
   pesifyUsdMinorUnits,
+  sortCardStatements,
   suggestFirstStatementMonth,
 } from './phase2-calculations';
 
@@ -545,5 +546,58 @@ describe('phase2-calculations', () => {
       linkedTransactionId: null,
     };
     expect(getSuggestedFixedAmount(netflix, [deferredNov, paidDec], 2027, 1, cardBbva)).toBe(1500000);
+  });
+
+  it('sorts card statements with unpaid pending cards first, empty cards next, and paid cards last', () => {
+    const cardA: CreditCard = { ...cardBbva, id: 'card-a', name: 'Tarjeta A' };
+    const cardB: CreditCard = { ...cardBbva, id: 'card-b', name: 'Tarjeta B' };
+    const cardC: CreditCard = { ...cardBbva, id: 'card-c', name: 'Tarjeta C' };
+
+    const pPaid: CardPurchase = {
+      ...baseMeta,
+      id: 'p-paid',
+      creditCardId: cardA.id,
+      description: 'Compra A',
+      categoryId: null,
+      currency: 'ARS',
+      totalAmountMinorUnits: 100000,
+      installmentsCount: 1,
+      firstStatementYear: 2026,
+      firstStatementMonth: 12,
+      isReimbursable: false,
+      groupId: null,
+      notes: null,
+    };
+    const pPending: CardPurchase = {
+      ...pPaid,
+      id: 'p-pending',
+      creditCardId: cardC.id,
+      description: 'Compra C',
+    };
+
+    const instPaid: CardInstallment = {
+      ...baseMeta,
+      id: 'i-paid',
+      purchaseId: pPaid.id,
+      statementYear: 2026,
+      statementMonth: 12,
+      installmentNumber: 1,
+      amountMinorUnits: 100000,
+      status: 'paid',
+      paymentTransactionId: null,
+    };
+    const instPending: CardInstallment = {
+      ...instPaid,
+      id: 'i-pending',
+      purchaseId: pPending.id,
+      status: 'pending',
+    };
+
+    const stmtPaid = computeCardStatement(cardA, 2026, 12, [pPaid], [instPaid], [], [], 1200);
+    const stmtEmpty = computeCardStatement(cardB, 2026, 12, [], [], [], [], 1200);
+    const stmtPending = computeCardStatement(cardC, 2026, 12, [pPending], [instPending], [], [], 1200);
+
+    const sorted = sortCardStatements([stmtPaid, stmtEmpty, stmtPending]);
+    expect(sorted.map((s) => s.card.id)).toEqual(['card-c', 'card-b', 'card-a']);
   });
 });

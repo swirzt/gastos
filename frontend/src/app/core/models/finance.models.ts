@@ -4,6 +4,18 @@ export type CategoryFlow = 'in' | 'out' | 'both';
 export type TransactionType = 'in' | 'out' | 'transfer' | 'exchange';
 export type ExchangeRateType = 'oficial' | 'bolsa' | 'tarjeta' | 'blue' | 'cripto';
 export type ThemeMode = 'light' | 'dark' | 'system';
+export type ThousandsSeparator = '.' | ',' | ' ' | '';
+export type DecimalSeparator = ',' | '.';
+
+export interface NumberFormatConfig {
+  thousandsSeparator: ThousandsSeparator;
+  decimalSeparator: DecimalSeparator;
+}
+
+export const DEFAULT_NUMBER_FORMAT: NumberFormatConfig = {
+  thousandsSeparator: '.',
+  decimalSeparator: ',',
+};
 
 export type CardInstallmentStatus = 'pending' | 'paid';
 export type CardStatementAdjustmentKind =
@@ -138,6 +150,7 @@ export interface AppPreferences {
   manualDollarOverride: number | null;
   strictWalletMode: boolean;
   defaultFciOriginId: string | null;
+  numberFormat?: NumberFormatConfig;
   updatedAtUtc: string;
 }
 
@@ -298,23 +311,112 @@ export function fromMinorUnits(minorUnits: number): number {
   return minorUnits / 100;
 }
 
-/** Convierte el valor de un input numérico a `number | null` para que borrar el campo deje el placeholder visible en vez de insertar un 0. */
-export function toNullableNumber(value: unknown): number | null {
+let activeNumberFormat: NumberFormatConfig = { ...DEFAULT_NUMBER_FORMAT };
+
+export function sanitizeNumberFormatConfig(
+  input?: Partial<NumberFormatConfig> | null,
+): NumberFormatConfig {
+  const dec: DecimalSeparator = input?.decimalSeparator === '.' ? '.' : ',';
+  const rawThou = input?.thousandsSeparator;
+  let thou: ThousandsSeparator =
+    rawThou === '.' || rawThou === ',' || rawThou === ' ' || rawThou === ''
+      ? rawThou
+      : dec === ','
+        ? '.'
+        : ',';
+  if (thou === dec) {
+    thou = dec === ',' ? '.' : ',';
+  }
+  return { thousandsSeparator: thou, decimalSeparator: dec };
+}
+
+export function getActiveNumberFormat(): NumberFormatConfig {
+  return activeNumberFormat;
+}
+
+export function setActiveNumberFormat(config: Partial<NumberFormatConfig> | null | undefined): void {
+  activeNumberFormat = sanitizeNumberFormatConfig(config);
+}
+
+/**
+ * Parsea un valor numérico aceptando tanto coma (,) como punto (.) como separador decimal,
+ * además de tolerar separadores de miles pegados (ej. "1.234,56", "1,234.56", "1 234,56", "20,5", "20.5").
+ */
+export function parseFlexibleDecimal(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
-  const num = Number(value);
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string') return null;
+
+  const compact = value.trim().replace(/\s+/g, '');
+  if (!compact || compact === '-' || compact === '+') return null;
+
+  const sign = compact.startsWith('-') ? '-' : '';
+  const body = compact.startsWith('-') || compact.startsWith('+') ? compact.slice(1) : compact;
+  if (!body) return null;
+
+  const hasComma = body.includes(',');
+  const hasDot = body.includes('.');
+  let normalized = body;
+
+  if (hasComma && hasDot) {
+    // Ambos presentes: el último separador es el decimal y el otro es de miles.
+    const lastComma = body.lastIndexOf(',');
+    const lastDot = body.lastIndexOf('.');
+    if (lastComma > lastDot) {
+      normalized = body.replace(/\./g, '').replace(',', '.');
+    } else {
+      normalized = body.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    const parts = body.split(',');
+    normalized = parts.length === 2 ? `${parts[0]}.${parts[1]}` : parts.join('');
+  } else if (hasDot) {
+    const parts = body.split('.');
+    normalized = parts.length === 2 ? `${parts[0]}.${parts[1]}` : parts.join('');
+  }
+
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(normalized)) return null;
+  const num = Number(`${sign}${normalized}`);
   return Number.isFinite(num) ? num : null;
+}
+
+/** Convierte el valor de un input numérico a `number | null` aceptando tanto `,` como `.` para decimales. */
+export function toNullableNumber(value: unknown): number | null {
+  return parseFlexibleDecimal(value);
+}
+
+export function formatDecimalNumber(
+  value: number,
+  fractionDigits = 2,
+  config: NumberFormatConfig = activeNumberFormat,
+): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const fixed = Math.abs(safe).toFixed(Math.max(0, fractionDigits));
+  const [intPart, decPart] = fixed.split('.');
+  const groupedInt = config.thousandsSeparator
+    ? intPart.replace(/\B(?=(\d{3})+(?!\d))/g, config.thousandsSeparator)
+    : intPart;
+  if (decPart !== undefined) {
+    return `${groupedInt}${config.decimalSeparator}${decPart}`;
+  }
+  return groupedInt;
+}
+
+export function formatRate(
+  value: number,
+  config: NumberFormatConfig = activeNumberFormat,
+): string {
+  return formatDecimalNumber(value, 2, config);
 }
 
 export function formatMoney(
   minorUnits: number,
   currency: CurrencyCode = 'ARS',
   showSign = false,
+  config: NumberFormatConfig = activeNumberFormat,
 ): string {
   const abs = Math.abs(minorUnits) / 100;
-  const formatted = new Intl.NumberFormat('es-AR', {
-    minimumFractionDigits: abs % 1 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  }).format(abs);
+  const formatted = formatDecimalNumber(abs, 2, config);
 
   const prefix = currency === 'USD' ? 'US$ ' : '$ ';
   if (minorUnits < 0) return `-${prefix}${formatted}`;

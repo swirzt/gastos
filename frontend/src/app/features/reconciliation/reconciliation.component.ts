@@ -15,11 +15,12 @@ import {
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 import { MoneyDisplayComponent } from '../../shared/components/money-display.component';
+import { DecimalInputDirective } from '../../shared/directives/decimal-input.directive';
 
 @Component({
   selector: 'app-reconciliation',
   standalone: true,
-  imports: [FormsModule, RouterLink, AppIconComponent, MoneyDisplayComponent],
+  imports: [FormsModule, RouterLink, AppIconComponent, MoneyDisplayComponent, DecimalInputDirective],
   template: `
     <div class="space-y-5">
       <div class="hidden md:block">
@@ -150,9 +151,9 @@ import { MoneyDisplayComponent } from '../../shared/components/money-display.com
               <div class="flex items-center gap-1.5 w-40">
                 <span class="text-xs font-bold" style="color: var(--m3-on-surface-var)">$</span>
                 <input
-                  type="number"
-                  inputmode="decimal"
-                  step="0.01"
+                  type="text"
+                  appDecimalInput
+                  [allowNegative]="true"
                   [ngModel]="walletValues()[origin.id] ?? null"
                   (ngModelChange)="setWalletValue(origin.id, $event)"
                   placeholder="0,00"

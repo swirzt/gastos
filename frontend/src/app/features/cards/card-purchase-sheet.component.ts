@@ -19,6 +19,7 @@ import {
   suggestFirstStatementMonth,
 } from '../../core/utils/phase2-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
+import { DecimalInputDirective } from '../../shared/directives/decimal-input.directive';
 
 export interface CardPurchaseSheetData {
   purchase?: CardPurchase;
@@ -30,7 +31,7 @@ export interface CardPurchaseSheetData {
 @Component({
   selector: 'app-card-purchase-sheet',
   standalone: true,
-  imports: [FormsModule, AppIconComponent],
+  imports: [FormsModule, AppIconComponent, DecimalInputDirective],
   template: `
     <div class="px-5 pb-6 pt-3 select-none">
       <div class="mx-auto mb-3 h-1 w-10 rounded-full" style="background: var(--m3-outline)"></div>
@@ -138,10 +139,8 @@ export interface CardPurchaseSheetData {
               {{ currency() === 'USD' ? 'US$' : '$' }}
             </span>
             <input
-              type="number"
-              inputmode="decimal"
-              step="0.01"
-              min="0"
+              type="text"
+              appDecimalInput
               required
               name="amount"
               [ngModel]="amountInput()"

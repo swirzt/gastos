@@ -5,27 +5,35 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { SwUpdate } from '@angular/service-worker';
 import {
   type CategoryFlow,
+  type DecimalSeparator,
   type ExchangeRateType,
   getCardArsTaxRatePct,
+  type NumberFormatConfig,
   type OriginKind,
   PASTEL_SWATCHES,
   type ThemeMode,
+  type ThousandsSeparator,
   toNullableNumber,
 } from '../../core/models/finance.models';
 import { ExchangeRateService } from '../../core/services/exchange-rate.service';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
+import {
+  NUMBER_CULTURE_PRESETS,
+  NumberFormatService,
+} from '../../core/services/number-format.service';
 import { type ServerHealthInfo, SyncService } from '../../core/services/sync.service';
 import { ThemeService } from '../../core/services/theme.service';
 import { buildTransactionsCsv } from '../../core/utils/csv-export';
 import { APP_BUILD_INFO, formatBuildLabel } from '../../core/version';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
+import { DecimalInputDirective } from '../../shared/directives/decimal-input.directive';
 
 type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
 
 @Component({
   selector: 'app-settings',
   standalone: true,
-  imports: [FormsModule, RouterLink, AppIconComponent],
+  imports: [FormsModule, RouterLink, AppIconComponent, DecimalInputDirective],
   template: `
     <div class="space-y-4">
       <div class="hidden md:block">
@@ -336,10 +344,8 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
                 Impuesto ARS (%)
               </label>
               <input
-                type="number"
-                min="0"
-                max="100"
-                step="0.1"
+                type="text"
+                appDecimalInput
                 [ngModel]="newCardTaxRatePct()"
                 (ngModelChange)="newCardTaxRatePct.set(parseNullable($event))"
                 placeholder="1"
@@ -444,7 +450,7 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               >
                 {{ rt.label }}
                 @if (fx.ratesMap().get(rt.value); as r) {
-                  <span>($ {{ r.sell.toLocaleString('es-AR') }})</span>
+                  <span>($ {{ numberFormat.formatRate(r.sell) }})</span>
                 }
               </button>
             }
@@ -452,9 +458,8 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
 
           <div class="flex items-center gap-2 pt-1">
             <input
-              type="number"
-              step="1"
-              min="0"
+              type="text"
+              appDecimalInput
               [ngModel]="manualOverrideInput()"
               (ngModelChange)="manualOverrideInput.set(parseNullable($event))"
               placeholder="Override manual opcional (ej. 1520)"
@@ -498,6 +503,91 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               </button>
             }
           </div>
+        </div>
+
+        <!-- Formato de números (Cultura) -->
+        <div class="m3-card p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h2 class="text-sm font-bold">Formato de números (Cultura)</h2>
+              <p class="text-xs" style="color: var(--m3-on-surface-var)">
+                Elegí el separador de miles y decimales. Todos los montos se muestran siempre con 2 centavos.
+              </p>
+            </div>
+          </div>
+
+          <!-- Vista previa en vivo -->
+          <div
+            class="rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-xs"
+            style="background: var(--m3-surface-low)"
+          >
+            <span style="color: var(--m3-on-surface-var)">Vista previa:</span>
+            <span class="font-bold tabular-nums">
+              {{ numberFormat.formatMoney(123456789, 'ARS') }} · {{ numberFormat.formatMoney(2000, 'USD') }} · {{ numberFormat.formatMoney(167, 'USD') }}
+            </span>
+          </div>
+
+          <!-- Presets de cultura -->
+          <div class="grid grid-cols-2 gap-1.5">
+            @for (preset of culturePresets; track preset.id) {
+              <button
+                type="button"
+                (click)="applyNumberCulture(preset.config)"
+                class="rounded-2xl p-2.5 text-left transition cursor-pointer"
+                [style.background]="isCultureSelected(preset.config) ? 'var(--m3-primary-container)' : 'var(--m3-surface-low)'"
+                [style.color]="isCultureSelected(preset.config) ? 'var(--m3-on-primary-container)' : 'var(--m3-on-surface)'"
+                [style.border]="isCultureSelected(preset.config) ? '1.5px solid var(--m3-primary)' : '1px solid transparent'"
+              >
+                <div class="text-xs font-bold">{{ preset.label }}</div>
+                <div class="text-[11px] tabular-nums opacity-80">{{ preset.example }}</div>
+              </button>
+            }
+          </div>
+
+          <!-- Personalizar separadores -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label class="mb-1.5 block text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
+                Separador de miles
+              </label>
+              <div class="grid grid-cols-4 gap-1">
+                @for (opt of thousandsOptions; track opt.label) {
+                  <button
+                    type="button"
+                    (click)="setThousandsSep(opt.value)"
+                    class="rounded-xl py-1.5 text-[11px] font-bold border-0 cursor-pointer"
+                    [style.background]="numberFormat.config().thousandsSeparator === opt.value ? 'var(--m3-primary-container)' : 'var(--m3-surface-low)'"
+                    [style.color]="numberFormat.config().thousandsSeparator === opt.value ? 'var(--m3-on-primary-container)' : 'var(--m3-on-surface-var)'"
+                  >
+                    {{ opt.label }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <div>
+              <label class="mb-1.5 block text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
+                Separador de decimales
+              </label>
+              <div class="grid grid-cols-2 gap-1">
+                @for (opt of decimalOptions; track opt.value) {
+                  <button
+                    type="button"
+                    (click)="setDecimalSep(opt.value)"
+                    class="rounded-xl py-1.5 text-[11px] font-bold border-0 cursor-pointer"
+                    [style.background]="numberFormat.config().decimalSeparator === opt.value ? 'var(--m3-primary-container)' : 'var(--m3-surface-low)'"
+                    [style.color]="numberFormat.config().decimalSeparator === opt.value ? 'var(--m3-on-primary-container)' : 'var(--m3-on-surface-var)'"
+                  >
+                    {{ opt.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+
+          <p class="text-[11px]" style="color: var(--m3-on-surface-var)">
+            Al escribir montos en cualquier campo, tanto la coma (<strong>,</strong>) como el punto (<strong>.</strong>) se aceptan para ingresar centavos.
+          </p>
         </div>
 
         <!-- Server Sync (.NET 10 + PostgreSQL) -->
@@ -802,7 +892,20 @@ export class SettingsComponent {
   readonly store = inject(FinanceStoreService);
   readonly fx = inject(ExchangeRateService);
   readonly theme = inject(ThemeService);
+  readonly numberFormat = inject(NumberFormatService);
   readonly sync = inject(SyncService);
+
+  readonly culturePresets = NUMBER_CULTURE_PRESETS;
+  readonly thousandsOptions: { value: ThousandsSeparator; label: string }[] = [
+    { value: '.', label: 'Punto .' },
+    { value: ',', label: 'Coma ,' },
+    { value: ' ', label: 'Espacio' },
+    { value: '', label: 'Ninguno' },
+  ];
+  readonly decimalOptions: { value: DecimalSeparator; label: string }[] = [
+    { value: ',', label: 'Coma (,)' },
+    { value: '.', label: 'Punto (.)' },
+  ];
   private readonly route = inject(ActivatedRoute);
   private readonly snack = inject(MatSnackBar);
   private readonly swUpdate = inject(SwUpdate, { optional: true });
@@ -1092,6 +1195,29 @@ export class SettingsComponent {
     this.manualOverrideInput.set(null);
     await this.store.updatePreferences({ manualDollarOverride: null });
     this.snack.open('Usando cotización automática API (1h)', 'OK', { duration: 1800 });
+  }
+
+  isCultureSelected(cfg: NumberFormatConfig): boolean {
+    const curr = this.numberFormat.config();
+    return (
+      curr.thousandsSeparator === cfg.thousandsSeparator &&
+      curr.decimalSeparator === cfg.decimalSeparator
+    );
+  }
+
+  async applyNumberCulture(cfg: NumberFormatConfig): Promise<void> {
+    const next = this.numberFormat.setConfig(cfg);
+    await this.store.updatePreferences({ numberFormat: next });
+  }
+
+  async setThousandsSep(sep: ThousandsSeparator): Promise<void> {
+    const next = this.numberFormat.setThousandsSeparator(sep);
+    await this.store.updatePreferences({ numberFormat: next });
+  }
+
+  async setDecimalSep(sep: DecimalSeparator): Promise<void> {
+    const next = this.numberFormat.setDecimalSeparator(sep);
+    await this.store.updatePreferences({ numberFormat: next });
   }
 
   async downloadBackup(): Promise<void> {

@@ -16,16 +16,19 @@ import {
 } from '../../core/models/finance.models';
 import { ExchangeRateService } from '../../core/services/exchange-rate.service';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
+import { NumberFormatService } from '../../core/services/number-format.service';
 import {
   addMonths,
   type CardStatementSummary,
   computeCardStatement,
   computeMonthlyProjection,
   pesifyUsdMinorUnits,
+  sortCardStatements,
   type StatementFixedLine,
 } from '../../core/utils/phase2-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 import { MoneyDisplayComponent } from '../../shared/components/money-display.component';
+import { DecimalInputDirective } from '../../shared/directives/decimal-input.directive';
 import { FixedPaySheetComponent } from '../fixed/fixed-pay-sheet.component';
 import { CardAdjustmentSheetComponent } from './card-adjustment-sheet.component';
 import { CardPurchaseSheetComponent } from './card-purchase-sheet.component';
@@ -36,7 +39,7 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
 @Component({
   selector: 'app-cards',
   standalone: true,
-  imports: [FormsModule, RouterLink, AppIconComponent, MoneyDisplayComponent],
+  imports: [FormsModule, RouterLink, AppIconComponent, MoneyDisplayComponent, DecimalInputDirective],
   template: `
     <div class="space-y-4">
       <!-- Header -->
@@ -74,7 +77,7 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
           <div class="min-w-0">
             <div class="text-xs font-bold tabular-nums">
               @if (dollarRate().sell > 0) {
-                Dólar {{ dollarRate().label }}: $ {{ dollarRate().sell.toLocaleString('es-AR') }}
+                Dólar {{ dollarRate().label }}: $ {{ numberFormat.formatRate(dollarRate().sell) }}
               } @else {
                 Cotización USD sin cargar
               }
@@ -247,89 +250,143 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
             @for (stmt of statements(); track stmt.card.id) {
               <div class="m3-card overflow-hidden">
                 <!-- Header Tarjeta -->
-                <div
-                  class="p-4 flex items-center justify-between gap-3 flex-wrap"
-                  style="border-bottom: 1px solid var(--m3-outline)"
-                >
-                  <div class="flex items-center gap-3">
-                    <span
-                      class="flex h-10 w-10 items-center justify-center rounded-2xl text-white"
-                      [style.background]="stmt.card.color"
-                    >
-                      <app-icon name="card" [size]="19" />
-                    </span>
-                    <div>
-                      <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-sm font-bold">{{ stmt.card.name }}</span>
-                        @if (stmt.isFullyPaid) {
+                @if (stmt.isFullyPaid) {
+                  <button
+                    type="button"
+                    (click)="togglePaidStatement(stmt)"
+                    [attr.aria-expanded]="isStatementExpanded(stmt)"
+                    class="w-full p-4 flex items-center justify-between gap-3 flex-wrap text-left bg-transparent border-0 cursor-pointer hover:opacity-90 transition"
+                    [style.border-bottom]="isStatementExpanded(stmt) ? '1px solid var(--m3-outline)' : 'none'"
+                    style="color: var(--m3-on-surface)"
+                    [title]="isStatementExpanded(stmt) ? 'Minimizar resumen pagado' : 'Expandir detalle del resumen pagado'"
+                  >
+                    <div class="flex items-center gap-3 min-w-0">
+                      <span
+                        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white opacity-80"
+                        [style.background]="stmt.card.color"
+                      >
+                        <app-icon name="card" [size]="19" />
+                      </span>
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="text-sm font-bold">{{ stmt.card.name }}</span>
                           <span
                             class="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
                             style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
                           >
                             Pagado ✓
                           </span>
-                        } @else if (stmt.hasItems) {
-                          <span
-                            class="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
-                            style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
-                          >
-                            Pendiente ({{ stmt.pendingCount }})
-                          </span>
-                        } @else {
-                          <span
-                            class="rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
-                            style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
-                          >
-                            Sin consumos
-                          </span>
-                        }
-                      </div>
-                      <button
-                        type="button"
-                        (click)="openEditCardDates(stmt.card)"
-                        class="mt-0.5 inline-flex items-center gap-1 text-[11px] bg-transparent border-0 cursor-pointer p-0 hover:underline"
-                        style="color: var(--m3-on-surface-var)"
-                        title="Editar cierre y vencimiento de este mes"
-                      >
-                        <span>
+                        </div>
+                        <div class="mt-0.5 text-[11px]" style="color: var(--m3-on-surface-var)">
                           Cierre día {{ cardDates(stmt.card).closingDay }} · Vence día {{ cardDates(stmt.card).dueDay }}
-                          · Consumos {{ stmt.billingWindow.startInclusive.shortLabel }}–{{ stmt.billingWindow.endInclusive.shortLabel }}
-                          @if (stmt.arsTaxRatePct > 0) {
-                            · Imp. {{ stmt.arsTaxRatePct }}%
-                          }
-                        </span>
-                        @if (cardDates(stmt.card).isOverride) {
-                          <span
-                            class="rounded-full px-1.5 py-0.2 text-[9px] font-bold"
-                            style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
-                          >
-                            mes
-                          </span>
-                        }
-                        <app-icon name="edit" [size]="11" />
-                      </button>
+                          · {{ isStatementExpanded(stmt) ? 'Tocá para minimizar' : 'Tocá para ver detalle' }}
+                        </div>
+                      </div>
                     </div>
-                  </div>
 
-                  <div class="text-right">
-                    <div class="text-base font-bold">
-                      <app-money [minorUnits]="stmt.totalArs" currency="ARS" />
-                    </div>
-                    @if (stmt.totalUsd > 0) {
-                      <div class="text-xs font-bold" style="color: var(--m3-usd-fg)">
-                        + <app-money [minorUnits]="stmt.totalUsd" currency="USD" />
-                        @if (stmt.dollarRateUsed > 0) {
-                          <span class="font-normal opacity-80">
-                            (≈ <app-money [minorUnits]="stmt.totalPesifiedArs" currency="ARS" />)
-                          </span>
+                    <div class="flex items-center gap-2.5 shrink-0 ml-auto">
+                      <div class="text-right">
+                        <div class="text-base font-bold">
+                          <app-money [minorUnits]="stmt.totalArs" currency="ARS" />
+                        </div>
+                        @if (stmt.totalUsd > 0) {
+                          <div class="text-xs font-bold" style="color: var(--m3-usd-fg)">
+                            + <app-money [minorUnits]="stmt.totalUsd" currency="USD" />
+                            @if (stmt.dollarRateUsed > 0) {
+                              <span class="font-normal opacity-80">
+                                (≈ <app-money [minorUnits]="stmt.totalPesifiedArs" currency="ARS" />)
+                              </span>
+                            }
+                          </div>
                         }
                       </div>
-                    }
-                  </div>
-                </div>
+                      <span
+                        class="flex h-7 w-7 items-center justify-center rounded-full transition-transform duration-200"
+                        [style.transform]="isStatementExpanded(stmt) ? 'rotate(90deg)' : 'rotate(0deg)'"
+                        style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                      >
+                        <app-icon name="chevron-right" [size]="15" />
+                      </span>
+                    </div>
+                  </button>
+                } @else {
+                  <div
+                    class="p-4 flex items-center justify-between gap-3 flex-wrap"
+                    style="border-bottom: 1px solid var(--m3-outline)"
+                  >
+                    <div class="flex items-center gap-3">
+                      <span
+                        class="flex h-10 w-10 items-center justify-center rounded-2xl text-white"
+                        [style.background]="stmt.card.color"
+                      >
+                        <app-icon name="card" [size]="19" />
+                      </span>
+                      <div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="text-sm font-bold">{{ stmt.card.name }}</span>
+                          @if (stmt.hasItems) {
+                            <span
+                              class="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
+                              style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+                            >
+                              Pendiente ({{ stmt.pendingCount }})
+                            </span>
+                          } @else {
+                            <span
+                              class="rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
+                              style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                            >
+                              Sin consumos
+                            </span>
+                          }
+                        </div>
+                        <button
+                          type="button"
+                          (click)="openEditCardDates(stmt.card)"
+                          class="mt-0.5 inline-flex items-center gap-1 text-[11px] bg-transparent border-0 cursor-pointer p-0 hover:underline"
+                          style="color: var(--m3-on-surface-var)"
+                          title="Editar cierre y vencimiento de este mes"
+                        >
+                          <span>
+                            Cierre día {{ cardDates(stmt.card).closingDay }} · Vence día {{ cardDates(stmt.card).dueDay }}
+                            · Consumos {{ stmt.billingWindow.startInclusive.shortLabel }}–{{ stmt.billingWindow.endInclusive.shortLabel }}
+                            @if (stmt.arsTaxRatePct > 0) {
+                              · Imp. {{ stmt.arsTaxRatePct }}%
+                            }
+                          </span>
+                          @if (cardDates(stmt.card).isOverride) {
+                            <span
+                              class="rounded-full px-1.5 py-0.2 text-[9px] font-bold"
+                              style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+                            >
+                              mes
+                            </span>
+                          }
+                          <app-icon name="edit" [size]="11" />
+                        </button>
+                      </div>
+                    </div>
 
-                <!-- Editor rápido de cierre y vencimiento variable -->
-                @if (editingDatesCardId() === stmt.card.id) {
+                    <div class="text-right">
+                      <div class="text-base font-bold">
+                        <app-money [minorUnits]="stmt.totalArs" currency="ARS" />
+                      </div>
+                      @if (stmt.totalUsd > 0) {
+                        <div class="text-xs font-bold" style="color: var(--m3-usd-fg)">
+                          + <app-money [minorUnits]="stmt.totalUsd" currency="USD" />
+                          @if (stmt.dollarRateUsed > 0) {
+                            <span class="font-normal opacity-80">
+                              (≈ <app-money [minorUnits]="stmt.totalPesifiedArs" currency="ARS" />)
+                            </span>
+                          }
+                        </div>
+                      }
+                    </div>
+                  </div>
+                }
+
+                <!-- Editor rápido de cierre y vencimiento variable (solo para tarjetas no pagadas) -->
+                @if (!stmt.isFullyPaid && editingDatesCardId() === stmt.card.id) {
                   <div
                     class="px-4 py-3 space-y-2.5 text-xs"
                     style="background: var(--m3-surface-low); border-bottom: 1px solid var(--m3-outline)"
@@ -383,10 +440,8 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                           Impuesto ARS (%)
                         </label>
                         <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="0.1"
+                          type="text"
+                          appDecimalInput
                           [ngModel]="editTaxRatePct()"
                           (ngModelChange)="editTaxRatePct.set(parseNullable($event))"
                           placeholder="1"
@@ -416,6 +471,8 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                   </div>
                 }
 
+                <!-- Cuerpo del resumen (colapsable cuando la tarjeta ya está pagada) -->
+                @if (isStatementExpanded(stmt)) {
                 <!-- Lista de ítems del resumen -->
                 @if (!stmt.hasItems) {
                   <div class="px-4 py-5 text-center text-xs" style="color: var(--m3-on-surface-var)">
@@ -779,6 +836,7 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                     </span>
                   }
                 </div>
+                }
               </div>
             }
           </div>
@@ -903,13 +961,12 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                     <td class="hidden sm:table-cell px-3 py-3 text-right">
                       @if (row.totalUsd > 0) {
                         <input
-                          type="number"
-                          min="0"
-                          step="10"
+                          type="text"
+                          appDecimalInput
                           [ngModel]="monthRateOverrides()[row.key] ?? null"
                           (ngModelChange)="setMonthOverride(row.key, $event)"
-                          [placeholder]="dollarRate().sell > 0 ? String(dollarRate().sell) : 'Auto'"
-                          class="w-20 rounded-xl px-2 py-1 text-right text-[11px] font-semibold tabular-nums outline-none"
+                          [placeholder]="dollarRate().sell > 0 ? numberFormat.formatRate(dollarRate().sell) : 'Auto'"
+                          class="w-24 rounded-xl px-2 py-1 text-right text-[11px] font-semibold tabular-nums outline-none"
                           style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
                           title="Override manual de dólar para simular este mes"
                         />
@@ -1032,6 +1089,7 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
 export class CardsComponent {
   readonly store = inject(FinanceStoreService);
   readonly fx = inject(ExchangeRateService);
+  readonly numberFormat = inject(NumberFormatService);
   private readonly bottomSheet = inject(MatBottomSheet);
   private readonly snack = inject(MatSnackBar);
   readonly String = String;
@@ -1053,6 +1111,7 @@ export class CardsComponent {
   readonly editClosingDay = signal<number | null>(28);
   readonly editDueDay = signal<number | null>(10);
   readonly editTaxRatePct = signal<number | null>(1);
+  readonly expandedPaidKeys = signal<Set<string>>(new Set());
 
   parseNullable(val: unknown): number | null {
     return toNullableNumber(val);
@@ -1080,7 +1139,7 @@ export class CardsComponent {
     const fixedEntries = this.store.activeFixedEntries();
     const adjustments = this.store.activeCardStatementAdjustments();
 
-    return this.store
+    const computedStatements = this.store
       .creditCards()
       .filter((c) => !c.deletedAtUtc)
       .map((card) =>
@@ -1098,6 +1157,8 @@ export class CardsComponent {
         ),
       )
       .filter((stmt) => !stmt.card.archived || stmt.hasItems);
+
+    return sortCardStatements(computedStatements);
   });
 
   readonly consolidatedMonth = computed(() => {
@@ -1265,6 +1326,23 @@ export class CardsComponent {
 
   cardDates(card: CreditCard): { closingDay: number; dueDay: number; isOverride: boolean } {
     return getCardDatesForMonth(card, this.selectedYear(), this.selectedMonth());
+  }
+
+  private statementExpandKey(stmt: CardStatementSummary): string {
+    return `${stmt.year}-${stmt.month}:${stmt.card.id}`;
+  }
+
+  isStatementExpanded(stmt: CardStatementSummary): boolean {
+    if (!stmt.isFullyPaid) return true;
+    return this.expandedPaidKeys().has(this.statementExpandKey(stmt));
+  }
+
+  togglePaidStatement(stmt: CardStatementSummary): void {
+    const key = this.statementExpandKey(stmt);
+    const next = new Set(this.expandedPaidKeys());
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    this.expandedPaidKeys.set(next);
   }
 
   openEditCardDates(card: CreditCard): void {

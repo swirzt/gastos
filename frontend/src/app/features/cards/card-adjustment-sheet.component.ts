@@ -16,6 +16,7 @@ import {
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import { addMonths } from '../../core/utils/phase2-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
+import { DecimalInputDirective } from '../../shared/directives/decimal-input.directive';
 
 export interface CardAdjustmentSheetData {
   card: CreditCard;
@@ -30,7 +31,7 @@ export interface CardAdjustmentSheetData {
 @Component({
   selector: 'app-card-adjustment-sheet',
   standalone: true,
-  imports: [FormsModule, AppIconComponent],
+  imports: [FormsModule, AppIconComponent, DecimalInputDirective],
   template: `
     <div class="px-5 pb-6 pt-3 select-none">
       <div class="mx-auto mb-3 h-1 w-10 rounded-full" style="background: var(--m3-outline)"></div>
@@ -135,10 +136,8 @@ export interface CardAdjustmentSheetData {
               {{ effectiveSign() < 0 ? '-' : '+' }}{{ currency() === 'USD' ? 'US$' : '$' }}
             </span>
             <input
-              type="number"
-              inputmode="decimal"
-              step="0.01"
-              min="0"
+              type="text"
+              appDecimalInput
               required
               name="amount"
               [ngModel]="amountInput()"

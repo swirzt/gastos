@@ -11,6 +11,7 @@ import {
   SHORT_MONTH_NAMES,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
+import { NumberFormatService } from '../../core/services/number-format.service';
 import { PrivacyService } from '../../core/services/privacy.service';
 import {
   addMonths,
@@ -806,6 +807,7 @@ interface ChecklistRow {
 export class FixedComponent {
   readonly store = inject(FinanceStoreService);
   readonly privacy = inject(PrivacyService);
+  readonly numberFormat = inject(NumberFormatService);
   private readonly bottomSheet = inject(MatBottomSheet);
 
   private readonly now = new Date();
@@ -1183,10 +1185,11 @@ export class FixedComponent {
     if (this.privacy.hidden()) return '••••';
     const val = minorUnits / 100;
     const prefix = currency === 'USD' ? 'U$' : '$';
-    if (val >= 1_000_000) return `${prefix}${(val / 1_000_000).toFixed(1)}M`;
+    const dec = this.numberFormat.config().decimalSeparator;
+    if (val >= 1_000_000) return `${prefix}${(val / 1_000_000).toFixed(1).replace('.', dec)}M`;
     if (val >= 10_000) return `${prefix}${Math.round(val / 1000)}k`;
-    if (val >= 1_000) return `${prefix}${(val / 1000).toFixed(1)}k`;
-    return `${prefix}${val % 1 === 0 ? val.toFixed(0) : val.toFixed(1)}`;
+    if (val >= 1_000) return `${prefix}${(val / 1000).toFixed(1).replace('.', dec)}k`;
+    return `${prefix}${val.toFixed(2).replace('.', dec)}`;
   }
 
   openNewFixed(defaultFrequency: 'monthly' | 'annual'): void {

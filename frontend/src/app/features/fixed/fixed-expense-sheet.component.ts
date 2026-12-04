@@ -21,6 +21,7 @@ import {
   getStatementBillingWindow,
 } from '../../core/utils/phase2-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
+import { DecimalInputDirective } from '../../shared/directives/decimal-input.directive';
 
 export interface FixedExpenseSheetData {
   expense?: FixedExpense;
@@ -32,7 +33,7 @@ export interface FixedExpenseSheetData {
 @Component({
   selector: 'app-fixed-expense-sheet',
   standalone: true,
-  imports: [FormsModule, AppIconComponent],
+  imports: [FormsModule, AppIconComponent, DecimalInputDirective],
   template: `
     <div class="px-5 pb-6 pt-3 select-none">
       <div class="mx-auto mb-3 h-1 w-10 rounded-full" style="background: var(--m3-outline)"></div>
@@ -295,10 +296,8 @@ export interface FixedExpenseSheetData {
               Monto habitual ({{ currency() }})
             </label>
             <input
-              type="number"
-              inputmode="decimal"
-              step="0.01"
-              min="0"
+              type="text"
+              appDecimalInput
               name="defaultAmount"
               [ngModel]="defaultAmountInput()"
               (ngModelChange)="defaultAmountInput.set(parseNullable($event))"

@@ -693,6 +693,19 @@ export function computeMonthlyProjection(
 }
 
 /**
+ * Ordena los resúmenes de tarjeta de un mes mostrando primero los pendientes (no pagados),
+ * luego los que no tienen consumos y por último los ya pagados.
+ */
+export function sortCardStatements(statements: CardStatementSummary[]): CardStatementSummary[] {
+  const rank = (s: CardStatementSummary): number => {
+    if (s.pendingCount > 0) return 0;
+    if (!s.hasItems) return 1;
+    return 2;
+  };
+  return [...statements].sort((a, b) => rank(a) - rank(b));
+}
+
+/**
  * Calcula la variación porcentual mensual entre dos montos (en centavos).
  * Devuelve null si el mes anterior es <= 0 o el actual es null/undefined.
  */

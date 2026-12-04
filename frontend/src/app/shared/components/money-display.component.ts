@@ -1,5 +1,6 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { type CurrencyCode, formatMoney } from '../../core/models/finance.models';
+import { NumberFormatService } from '../../core/services/number-format.service';
 import { PrivacyService } from '../../core/services/privacy.service';
 
 @Component({
@@ -9,6 +10,7 @@ import { PrivacyService } from '../../core/services/privacy.service';
 })
 export class MoneyDisplayComponent {
   private readonly privacy = inject(PrivacyService);
+  private readonly numberFormat = inject(NumberFormatService);
 
   readonly minorUnits = input.required<number>();
   readonly currency = input<CurrencyCode>('ARS');
@@ -18,6 +20,11 @@ export class MoneyDisplayComponent {
     if (this.privacy.hidden()) {
       return this.currency() === 'USD' ? 'US$ •••••' : '$ ••••••';
     }
-    return formatMoney(this.minorUnits(), this.currency(), this.showSign());
+    return formatMoney(
+      this.minorUnits(),
+      this.currency(),
+      this.showSign(),
+      this.numberFormat.config(),
+    );
   });
 }

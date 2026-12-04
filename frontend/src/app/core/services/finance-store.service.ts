@@ -22,7 +22,9 @@ import {
   type FixedFrequency,
   type FixedGroup,
   type FixedPaymentMode,
+  formatMoney,
   formatMonthLabel,
+  formatRate,
   formatShortMonthYear,
   generateId,
   LOCAL_USER_ID,
@@ -52,6 +54,7 @@ import {
 } from '../utils/phase2-calculations';
 import { computeOwedToMeItems } from '../utils/phase3-calculations';
 import { ExchangeRateService } from './exchange-rate.service';
+import { NumberFormatService } from './number-format.service';
 
 export const LEGACY_CARD_SENTINEL = '__CREATE_LEGACY__';
 
@@ -242,6 +245,7 @@ export interface LinkExistingReimbursementInput {
 @Injectable({ providedIn: 'root' })
 export class FinanceStoreService {
   private readonly fx = inject(ExchangeRateService);
+  private readonly numberFormat = inject(NumberFormatService);
 
   readonly ready = signal<boolean>(false);
   readonly origins = signal<Origin[]>([]);
@@ -567,7 +571,12 @@ export class FinanceStoreService {
       this.reimbursementLinks.set(rows),
     );
     liveQuery(() => db.preferences.get('singleton')).subscribe((p) => {
-      if (p) this.preferences.set(p);
+      if (p) {
+        this.preferences.set(p);
+        if (p.numberFormat) {
+          this.numberFormat.applyStoredPreference(p.numberFormat);
+        }
+      }
     });
     liveQuery(() => db.syncOutbox.count()).subscribe((c) => this.pendingSyncCount.set(c));
 
@@ -1291,8 +1300,7 @@ export class FinanceStoreService {
     const totalArsOut = Math.max(0, netArsBeforeClamp);
     const leftoverCreditArs = netArsBeforeClamp < 0 ? netArsBeforeClamp : 0;
 
-    const fmtArsNote = (minor: number) =>
-      `$ ${(Math.abs(minor) / 100).toLocaleString('es-AR', { minimumFractionDigits: minor % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
+    const fmtArsNote = (minor: number) => formatMoney(Math.abs(minor), 'ARS');
 
     const noteParts: string[] = [];
     if (bankTaxes > 0) {
@@ -1316,7 +1324,7 @@ export class FinanceStoreService {
     }
     if (input.usdPaymentMode === 'pesified' && input.usdAmountMinorUnits > 0) {
       noteParts.push(
-        `USD pesificado: US$ ${(input.usdAmountMinorUnits / 100).toLocaleString('es-AR')} @ $ ${input.usdPesifiedRate.toLocaleString('es-AR')}`,
+        `USD pesificado: ${formatMoney(input.usdAmountMinorUnits, 'USD')} @ $ ${formatRate(input.usdPesifiedRate)}`,
       );
     }
     if (input.notes?.trim()) {
