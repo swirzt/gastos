@@ -2,6 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { SwUpdate } from '@angular/service-worker';
 import {
   type CategoryFlow,
   type ExchangeRateType,
@@ -13,9 +14,10 @@ import {
 } from '../../core/models/finance.models';
 import { ExchangeRateService } from '../../core/services/exchange-rate.service';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
-import { SyncService } from '../../core/services/sync.service';
+import { type ServerHealthInfo, SyncService } from '../../core/services/sync.service';
 import { ThemeService } from '../../core/services/theme.service';
 import { buildTransactionsCsv } from '../../core/utils/csv-export';
+import { APP_BUILD_INFO, formatBuildLabel } from '../../core/version';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 
 type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
@@ -38,7 +40,7 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
         @for (t of tabs; track t.id) {
           <button
             type="button"
-            (click)="activeTab.set(t.id)"
+            (click)="selectTab(t.id)"
             class="rounded-full py-2 text-xs font-bold border-0 cursor-pointer transition"
             [style.background]="activeTab() === t.id ? 'var(--m3-primary-container)' : 'transparent'"
             [style.color]="activeTab() === t.id ? 'var(--m3-on-primary-container)' : 'var(--m3-on-surface-var)'"
@@ -706,6 +708,92 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
             </a>
           </div>
         </div>
+
+        <!-- Versión de la App (PWA) y del Servidor (API) -->
+        <div class="m3-card p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h2 class="text-sm font-bold">Versión e información</h2>
+              <p class="text-xs" style="color: var(--m3-on-surface-var)">
+                Verificá qué versión tenés cargada en este dispositivo y en tu servidor.
+              </p>
+            </div>
+            <span
+              class="rounded-full px-2.5 py-1 text-[11px] font-bold tabular-nums"
+              style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+            >
+              {{ appVersionLabel }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <div class="rounded-2xl p-3 space-y-1" style="background: var(--m3-surface-low)">
+              <div class="text-[10px] font-bold uppercase tracking-wide" style="color: var(--m3-on-surface-var)">
+                App en este dispositivo (PWA)
+              </div>
+              <div class="font-bold tabular-nums">{{ appVersionLabel }}</div>
+              <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
+                Base local: IndexedDB v{{ buildInfo.dbSchemaVersion }}
+                @if (buildInfo.builtAtUtc) {
+                  · Build {{ formatUtcShort(buildInfo.builtAtUtc) }}
+                }
+              </div>
+            </div>
+
+            <div class="rounded-2xl p-3 space-y-1" style="background: var(--m3-surface-low)">
+              <div class="text-[10px] font-bold uppercase tracking-wide" style="color: var(--m3-on-surface-var)">
+                Servidor (API)
+              </div>
+              @if (serverHealthLoading()) {
+                <div class="font-semibold" style="color: var(--m3-on-surface-var)">Consultando...</div>
+              } @else if (serverHealth(); as health) {
+                <div class="font-bold tabular-nums">{{ serverVersionLabel() }}</div>
+                <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
+                  {{ health.service }}
+                  @if (health.builtAtUtc) {
+                    · Build {{ formatUtcShort(health.builtAtUtc) }}
+                  }
+                </div>
+              } @else {
+                <div class="font-semibold" style="color: var(--m3-on-surface-var)">
+                  {{ serverHealthError() || 'Sin consultar' }}
+                </div>
+              }
+            </div>
+          </div>
+
+          @if (hasVersionMismatch()) {
+            <div
+              class="rounded-2xl px-3.5 py-2.5 text-xs font-semibold"
+              style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+            >
+              La versión del servidor ({{ serverVersionLabel() }}) difiere de la PWA cargada en este dispositivo ({{ appVersionLabel }}). Tocá <strong>Buscar actualización</strong> para recargar la nueva versión.
+            </div>
+          }
+
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              (click)="refreshServerVersion()"
+              [disabled]="serverHealthLoading()"
+              class="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
+              style="background: var(--m3-surface-low); color: var(--m3-on-surface)"
+            >
+              <app-icon name="refresh" [size]="14" />
+              Consultar servidor
+            </button>
+            <button
+              type="button"
+              (click)="checkPwaUpdate()"
+              [disabled]="checkingUpdate()"
+              class="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
+              style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+            >
+              <app-icon name="download" [size]="14" />
+              {{ checkingUpdate() ? 'Buscando...' : 'Buscar actualización PWA' }}
+            </button>
+          </div>
+        </div>
       }
     </div>
   `,
@@ -717,9 +805,39 @@ export class SettingsComponent {
   readonly sync = inject(SyncService);
   private readonly route = inject(ActivatedRoute);
   private readonly snack = inject(MatSnackBar);
+  private readonly swUpdate = inject(SwUpdate, { optional: true });
+
+  readonly buildInfo = APP_BUILD_INFO;
+  readonly appVersionLabel = formatBuildLabel(APP_BUILD_INFO);
+  readonly serverHealth = signal<ServerHealthInfo | null>(null);
+  readonly serverHealthLoading = signal<boolean>(false);
+  readonly serverHealthError = signal<string | null>(null);
+  readonly checkingUpdate = signal<boolean>(false);
+
+  readonly serverVersionLabel = computed(() => {
+    const h = this.serverHealth();
+    if (!h) return '—';
+    return formatBuildLabel({
+      version: h.version || 'desconocida',
+      commit: h.commit || '',
+    });
+  });
+
+  readonly hasVersionMismatch = computed(() => {
+    const h = this.serverHealth();
+    if (!h?.commit || !this.buildInfo.commit) return false;
+    if (h.commit === 'local' || this.buildInfo.commit === 'local') return false;
+    return h.commit !== this.buildInfo.commit;
+  });
 
   readonly swatches = PASTEL_SWATCHES;
   readonly activeTab = signal<SettingsTab>(this.resolveInitialTab());
+
+  constructor() {
+    if (this.activeTab() === 'general') {
+      void this.refreshServerVersion();
+    }
+  }
 
   readonly tabs: { id: SettingsTab; label: string }[] = [
     { id: 'categories', label: 'Categorías' },
@@ -789,6 +907,53 @@ export class SettingsComponent {
 
   parseNullable(val: unknown): number | null {
     return toNullableNumber(val);
+  }
+
+  selectTab(tab: SettingsTab): void {
+    this.activeTab.set(tab);
+    if (tab === 'general' && !this.serverHealth() && !this.serverHealthLoading()) {
+      void this.refreshServerVersion();
+    }
+  }
+
+  formatUtcShort(iso: string): string {
+    return iso.length >= 16 ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : iso;
+  }
+
+  async refreshServerVersion(): Promise<void> {
+    this.serverHealthLoading.set(true);
+    this.serverHealthError.set(null);
+    try {
+      const info = await this.sync.fetchServerHealth();
+      this.serverHealth.set(info);
+    } catch {
+      this.serverHealth.set(null);
+      this.serverHealthError.set('Servidor no accesible (modo offline)');
+    } finally {
+      this.serverHealthLoading.set(false);
+    }
+  }
+
+  async checkPwaUpdate(): Promise<void> {
+    this.checkingUpdate.set(true);
+    try {
+      if (this.swUpdate?.isEnabled) {
+        const found = await this.swUpdate.checkForUpdate();
+        if (found) {
+          this.snack.open('Nueva versión encontrada, actualizando...', 'OK', { duration: 2000 });
+          await this.swUpdate.activateUpdate();
+          window.location.reload();
+          return;
+        }
+        this.snack.open('Ya estás en la última versión disponible', 'OK', { duration: 2400 });
+      } else {
+        window.location.reload();
+      }
+    } catch {
+      this.snack.open('No se pudo verificar actualizaciones (offline)', 'OK', { duration: 2500 });
+    } finally {
+      this.checkingUpdate.set(false);
+    }
   }
 
   private resolveInitialTab(): SettingsTab {

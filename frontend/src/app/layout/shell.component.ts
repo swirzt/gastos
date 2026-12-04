@@ -7,6 +7,7 @@ import { FinanceStoreService } from '../core/services/finance-store.service';
 import { PrivacyService } from '../core/services/privacy.service';
 import { SyncService } from '../core/services/sync.service';
 import { ThemeService } from '../core/services/theme.service';
+import { APP_BUILD_INFO, formatBuildLabel } from '../core/version';
 import { AppIconComponent } from '../shared/components/app-icon.component';
 import { TransactionFormSheetComponent } from '../shared/components/transaction-form-sheet.component';
 
@@ -104,6 +105,14 @@ interface NavItem {
               </button>
             </div>
           </div>
+          <a
+            routerLink="/configuracion"
+            [queryParams]="{ tab: 'general' }"
+            class="block px-2 text-[11px] font-medium no-underline hover:underline tabular-nums"
+            style="color: var(--m3-on-surface-var)"
+          >
+            Versión {{ appVersionLabel }}
+          </a>
         </div>
       </aside>
 
@@ -209,6 +218,7 @@ export class ShellComponent {
   readonly privacy = inject(PrivacyService);
   readonly theme = inject(ThemeService);
   readonly sync = inject(SyncService);
+  readonly appVersionLabel = formatBuildLabel(APP_BUILD_INFO);
   private readonly bottomSheet = inject(MatBottomSheet);
   private readonly router = inject(Router);
 

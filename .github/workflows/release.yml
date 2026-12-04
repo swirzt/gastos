@@ -46,12 +46,29 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/gastos-api
           tags: |
+            type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern=v{{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
             type=sha,prefix=sha-
             type=raw,value=latest
+
+      - name: Resolver metadatos de versión
+        id: buildinfo
+        shell: bash
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            APP_VERSION="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            APP_VERSION="${{ inputs.tag }}"
+          else
+            APP_VERSION="sha-${SHORT_SHA}"
+          fi
+          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Build & Push API
         uses: docker/build-push-action@v6
@@ -61,6 +78,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.buildinfo.outputs.version }}
+            APP_COMMIT=${{ steps.buildinfo.outputs.commit }}
+            APP_BUILT_AT=${{ steps.buildinfo.outputs.built_at }}
 
   publish-web:
     name: Publicar ghcr.io/swirzt/gastos-web
@@ -87,12 +108,29 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/gastos-web
           tags: |
+            type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern=v{{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
             type=sha,prefix=sha-
             type=raw,value=latest
+
+      - name: Resolver metadatos de versión
+        id: buildinfo
+        shell: bash
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            APP_VERSION="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            APP_VERSION="${{ inputs.tag }}"
+          else
+            APP_VERSION="sha-${SHORT_SHA}"
+          fi
+          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Build & Push Web
         uses: docker/build-push-action@v6
@@ -102,3 +140,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.buildinfo.outputs.version }}
+            APP_COMMIT=${{ steps.buildinfo.outputs.commit }}
+            APP_BUILT_AT=${{ steps.buildinfo.outputs.built_at }}

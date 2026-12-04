@@ -41,6 +41,15 @@ interface AuthResponse {
   displayName: string;
 }
 
+export interface ServerHealthInfo {
+  status: string;
+  service: string;
+  version?: string;
+  commit?: string;
+  builtAtUtc?: string;
+  serverTimeUtc?: string;
+}
+
 interface SyncPushResponse {
   serverTimeUtc: string;
   appliedCount: number;
@@ -140,6 +149,18 @@ export class SyncService {
   setApiBaseUrl(url: string): void {
     const cleaned = url.trim().replace(/\/+$/, '');
     this.saveSession({ ...this.session(), apiBaseUrl: cleaned });
+  }
+
+  async fetchServerHealth(): Promise<ServerHealthInfo> {
+    const s = this.session();
+    const res = await fetch(`${s.apiBaseUrl}/api/health`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return (await res.json()) as ServerHealthInfo;
   }
 
   async register(email: string, password: string, displayName: string): Promise<void> {

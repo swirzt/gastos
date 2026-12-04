@@ -1,5 +1,6 @@
 import { Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { APP_BUILD_INFO, formatBuildLabel } from '../../core/version';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 
 @Component({
@@ -76,6 +77,21 @@ import { AppIconComponent } from '../../shared/components/app-icon.component';
         </p>
       </a>
     </div>
+
+    <div class="mt-5 text-center">
+      <a
+        routerLink="/configuracion"
+        [queryParams]="{ tab: 'general' }"
+        class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold no-underline"
+        style="background: var(--m3-surface); color: var(--m3-on-surface-var); border: 1px solid var(--m3-outline)"
+      >
+        <span>Gastos · {{ versionLabel }}</span>
+        <span class="opacity-70">· DB v{{ dbVersion }}</span>
+      </a>
+    </div>
   `,
 })
-export class MoreComponent {}
+export class MoreComponent {
+  readonly versionLabel = formatBuildLabel(APP_BUILD_INFO);
+  readonly dbVersion = APP_BUILD_INFO.dbSchemaVersion;
+}
