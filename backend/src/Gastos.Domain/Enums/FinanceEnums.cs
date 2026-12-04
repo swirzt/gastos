@@ -40,6 +40,20 @@ public enum CardInstallmentStatus
     Paid = 1
 }
 
+public enum CardStatementAdjustmentKind
+{
+    Tax = 0,
+    UsdTaxRefundable = 1,
+    Credit = 2,
+    MinorUntracked = 3
+}
+
+public enum CardStatementAdjustmentStatus
+{
+    Pending = 0,
+    Paid = 1
+}
+
 public enum FixedFrequency
 {
     Monthly = 0,
@@ -56,7 +70,8 @@ public enum FixedEntryStatus
 {
     Pending = 0,
     Paid = 1,
-    NotApplicable = 2
+    NotApplicable = 2,
+    Deferred = 3
 }
 
 public enum ExchangeRateType

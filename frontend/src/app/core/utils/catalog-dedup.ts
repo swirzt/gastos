@@ -1,6 +1,7 @@
 import {
   type BaseEntity,
   type CardPurchase,
+  type CardStatementAdjustment,
   type Category,
   type CreditCard,
   type FixedExpense,
@@ -75,6 +76,7 @@ export function countCatalogReferences(data: {
   transactions: Transaction[];
   reconciliations: Reconciliation[];
   cardPurchases: CardPurchase[];
+  cardStatementAdjustments?: CardStatementAdjustment[];
   fixedExpenses: FixedExpense[];
 }): {
   originRefs: Map<string, number>;
@@ -108,6 +110,10 @@ export function countCatalogReferences(data: {
     if (p.deletedAtUtc) continue;
     inc(cardRefs, p.creditCardId);
     inc(categoryRefs, p.categoryId);
+  }
+  for (const adj of data.cardStatementAdjustments ?? []) {
+    if (adj.deletedAtUtc) continue;
+    inc(cardRefs, adj.creditCardId);
   }
   for (const f of data.fixedExpenses) {
     if (f.deletedAtUtc) continue;

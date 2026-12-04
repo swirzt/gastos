@@ -1,12 +1,16 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { RouterLink } from '@angular/router';
 import {
   type CardPurchase,
+  type CardStatementAdjustment,
+  type CardStatementAdjustmentKind,
   type CreditCard,
   formatMonthLabel,
   formatShortMonthYear,
+  getCardArsTaxRatePct,
   getCardDatesForMonth,
   toNullableNumber,
 } from '../../core/models/finance.models';
@@ -23,6 +27,7 @@ import {
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 import { MoneyDisplayComponent } from '../../shared/components/money-display.component';
 import { FixedPaySheetComponent } from '../fixed/fixed-pay-sheet.component';
+import { CardAdjustmentSheetComponent } from './card-adjustment-sheet.component';
 import { CardPurchaseSheetComponent } from './card-purchase-sheet.component';
 import { PayStatementSheetComponent } from './pay-statement-sheet.component';
 
@@ -289,6 +294,9 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                         <span>
                           Cierre día {{ cardDates(stmt.card).closingDay }} · Vence día {{ cardDates(stmt.card).dueDay }}
                           · Consumos {{ stmt.billingWindow.startInclusive.shortLabel }}–{{ stmt.billingWindow.endInclusive.shortLabel }}
+                          @if (stmt.arsTaxRatePct > 0) {
+                            · Imp. {{ stmt.arsTaxRatePct }}%
+                          }
                         </span>
                         @if (cardDates(stmt.card).isOverride) {
                           <span
@@ -339,7 +347,7 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                         Cerrar
                       </button>
                     </div>
-                    <div class="grid grid-cols-2 gap-2">
+                    <div class="grid grid-cols-3 gap-2">
                       <div>
                         <label class="mb-1 block text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
                           Día de cierre (1-31)
@@ -357,7 +365,7 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                       </div>
                       <div>
                         <label class="mb-1 block text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
-                          Día de vencimiento (1-31)
+                          Día de vencimiento
                         </label>
                         <input
                           type="number"
@@ -366,6 +374,22 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                           [ngModel]="editDueDay()"
                           (ngModelChange)="editDueDay.set(parseNullable($event))"
                           placeholder="10"
+                          class="w-full rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums outline-none"
+                          style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                        />
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                          Impuesto ARS (%)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.1"
+                          [ngModel]="editTaxRatePct()"
+                          (ngModelChange)="editTaxRatePct.set(parseNullable($event))"
+                          placeholder="1"
                           class="w-full rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums outline-none"
                           style="background: var(--m3-surface); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
                         />
@@ -442,7 +466,7 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                           </div>
                         </button>
 
-                        <div class="flex items-center gap-2 shrink-0">
+                        <div class="flex items-center gap-1.5 shrink-0">
                           <div
                             class="text-sm font-bold"
                             [style.color]="line.purchase.currency === 'USD' ? 'var(--m3-usd-fg)' : 'var(--m3-on-surface)'"
@@ -452,6 +476,17 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                               [currency]="line.purchase.currency"
                             />
                           </div>
+                          @if (line.installment.status === 'pending') {
+                            <button
+                              type="button"
+                              (click)="deferInstallment(line.installment.id, line.purchase.description)"
+                              class="flex h-7 w-7 items-center justify-center rounded-full border-0 cursor-pointer"
+                              style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                              title="No entró en este cierre: pasar al próximo mes"
+                            >
+                              <app-icon name="chevron-right" [size]="14" />
+                            </button>
+                          }
                           <button
                             type="button"
                             (click)="store.toggleInstallmentStatus(line.installment.id)"
@@ -468,13 +503,13 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
 
                     <!-- Fijos con débito automático en esta tarjeta -->
                     @for (fLine of stmt.fixedItems; track fLine.fixed.id) {
-                      <button
-                        type="button"
-                        (click)="openFixedAmountSheet(fLine)"
-                        class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left bg-transparent border-0 cursor-pointer hover:opacity-85 transition"
-                        style="color: var(--m3-on-surface)"
-                      >
-                        <div class="flex items-center gap-3 min-w-0">
+                      <div class="flex items-center justify-between gap-2 px-4 py-3">
+                        <button
+                          type="button"
+                          (click)="openFixedAmountSheet(fLine)"
+                          class="flex flex-1 items-center gap-3 min-w-0 text-left bg-transparent border-0 cursor-pointer p-0 hover:opacity-85 transition"
+                          style="color: var(--m3-on-surface)"
+                        >
                           <div
                             class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
                             [style.background]="fLine.status === 'paid' ? 'var(--m3-positive-bg)' : 'var(--m3-terracotta-bg)'"
@@ -522,51 +557,180 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                               }
                             </div>
                           </div>
+                        </button>
+
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            (click)="openFixedAmountSheet(fLine)"
+                            class="text-sm font-bold bg-transparent border-0 cursor-pointer p-0"
+                            [style.color]="fLine.fixed.currency === 'USD' ? 'var(--m3-usd-fg)' : 'var(--m3-on-surface)'"
+                          >
+                            @if (fLine.effectiveAmountMinorUnits > 0) {
+                              <app-money
+                                [minorUnits]="fLine.effectiveAmountMinorUnits"
+                                [currency]="fLine.fixed.currency"
+                              />
+                            } @else {
+                              <span class="text-xs font-semibold" style="color: var(--m3-amber-fg)">
+                                Cargar monto
+                              </span>
+                            }
+                          </button>
+                          @if (fLine.status === 'pending') {
+                            <button
+                              type="button"
+                              (click)="deferFixed(fLine.fixed.id, fLine.fixed.name)"
+                              class="flex h-7 w-7 items-center justify-center rounded-full border-0 cursor-pointer"
+                              style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                              title="No entró en este cierre: pasar al próximo mes"
+                            >
+                              <app-icon name="chevron-right" [size]="14" />
+                            </button>
+                          }
+                        </div>
+                      </div>
+                    }
+
+                    <!-- Ajustes y variaciones del resumen (sellos, percepción USD, reintegros, peajes) -->
+                    @for (adj of stmt.adjustments; track adj.id) {
+                      <button
+                        type="button"
+                        (click)="openEditAdjustment(stmt.card, adj)"
+                        class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left bg-transparent border-0 cursor-pointer hover:opacity-85 transition"
+                        style="color: var(--m3-on-surface)"
+                      >
+                        <div class="flex items-center gap-3 min-w-0">
+                          <div
+                            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-bold"
+                            [style.background]="adjustmentBg(adj)"
+                            [style.color]="adjustmentFg(adj)"
+                          >
+                            {{ adj.amountMinorUnits < 0 ? '-' : '+' }}
+                          </div>
+                          <div class="min-w-0">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                class="truncate text-sm font-semibold"
+                                [class.line-through]="adj.status === 'paid'"
+                                [class.opacity-60]="adj.status === 'paid'"
+                              >
+                                {{ adj.description }}
+                              </span>
+                              <span
+                                class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                [style.background]="adjustmentBg(adj)"
+                                [style.color]="adjustmentFg(adj)"
+                              >
+                                {{ adjustmentKindLabel(adj.kind) }}
+                              </span>
+                            </div>
+                            @if (adj.notes) {
+                              <div class="text-[11px] truncate" style="color: var(--m3-on-surface-var)">
+                                {{ adj.notes }}
+                              </div>
+                            }
+                          </div>
                         </div>
 
                         <div
                           class="text-sm font-bold shrink-0"
-                          [style.color]="fLine.fixed.currency === 'USD' ? 'var(--m3-usd-fg)' : 'var(--m3-on-surface)'"
+                          [style.color]="adj.amountMinorUnits < 0 ? 'var(--m3-positive-fg)' : adj.currency === 'USD' ? 'var(--m3-usd-fg)' : 'var(--m3-on-surface)'"
                         >
-                          @if (fLine.effectiveAmountMinorUnits > 0) {
-                            <app-money
-                              [minorUnits]="fLine.effectiveAmountMinorUnits"
-                              [currency]="fLine.fixed.currency"
-                            />
-                          } @else {
-                            <span class="text-xs font-semibold" style="color: var(--m3-amber-fg)">
-                              Cargar monto
-                            </span>
-                          }
+                          <app-money
+                            [minorUnits]="adj.amountMinorUnits"
+                            [currency]="adj.currency"
+                            [showSign]="true"
+                          />
+                        </div>
+                      </button>
+                    }
+
+                    <!-- Impuesto ARS estimado automático (ej. 1% sellos) -->
+                    @if (stmt.estimatedArsTaxMinorUnits > 0) {
+                      <button
+                        type="button"
+                        (click)="openNewAdjustment(stmt.card, 'tax', stmt.estimatedArsTaxMinorUnits, 'Impuesto sellos (' + stmt.arsTaxRatePct + '%)')"
+                        class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left bg-transparent border-0 cursor-pointer hover:opacity-85 transition"
+                        style="color: var(--m3-on-surface)"
+                      >
+                        <div class="flex items-center gap-3 min-w-0">
+                          <div
+                            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[11px] font-bold"
+                            style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+                          >
+                            %
+                          </div>
+                          <div class="min-w-0">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span class="truncate text-sm font-semibold">
+                                Impuesto / Sellos ARS ({{ stmt.arsTaxRatePct }}%)
+                              </span>
+                              <span
+                                class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+                              >
+                                Estimado
+                              </span>
+                            </div>
+                            <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
+                              Calculado sobre consumos ARS · tocá para fijar el monto real
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="text-sm font-bold shrink-0" style="color: var(--m3-amber-fg)">
+                          <app-money
+                            [minorUnits]="stmt.estimatedArsTaxMinorUnits"
+                            currency="ARS"
+                            [showSign]="true"
+                          />
                         </div>
                       </button>
                     }
                   </div>
                 }
 
-                <!-- Fijos TC fuera de este cierre (pasan al resumen siguiente) -->
+                <!-- Fijos TC fuera de este cierre (por fecha de cierre o diferidos manualmente) -->
                 @if (stmt.skippedFixedItems.length > 0) {
                   <div
                     class="px-4 py-2.5 space-y-1.5 text-[11px]"
                     style="background: var(--m3-surface-low); border-top: 1px solid var(--m3-outline); color: var(--m3-on-surface-var)"
                   >
                     <div class="font-bold uppercase tracking-wide text-[10px]">
-                      Sin cobro en este cierre ({{ stmt.billingWindow.startInclusive.shortLabel }}–{{ stmt.billingWindow.endInclusive.shortLabel }})
+                      Fuera de este cierre ({{ stmt.billingWindow.startInclusive.shortLabel }}–{{ stmt.billingWindow.endInclusive.shortLabel }})
                     </div>
                     @for (sk of stmt.skippedFixedItems; track sk.fixed.id) {
                       <div class="flex items-center justify-between gap-2 flex-wrap">
                         <span>
-                          <strong>{{ sk.fixed.name }}</strong> (cobro día {{ sk.chargeDay }}) · pasa a
-                          <strong>{{ formatShortMonth(sk.nextStatement.year, sk.nextStatement.month) }}</strong>
+                          <strong>{{ sk.fixed.name }}</strong>
+                          @if (sk.reason === 'deferred') {
+                            (no entró · diferido)
+                          } @else if (sk.chargeDay) {
+                            (cobro día {{ sk.chargeDay }})
+                          }
+                          · pasa a <strong>{{ formatShortMonth(sk.nextStatement.year, sk.nextStatement.month) }}</strong>
                         </span>
-                        <button
-                          type="button"
-                          (click)="jumpToMonth(sk.nextStatement.year, sk.nextStatement.month)"
-                          class="text-[11px] font-bold bg-transparent border-0 cursor-pointer p-0"
-                          style="color: var(--m3-primary)"
-                        >
-                          Ver {{ formatShortMonth(sk.nextStatement.year, sk.nextStatement.month) }} →
-                        </button>
+                        <div class="flex items-center gap-3">
+                          @if (sk.reason === 'deferred') {
+                            <button
+                              type="button"
+                              (click)="undoDeferFixed(sk.fixed.id)"
+                              class="text-[11px] font-bold bg-transparent border-0 cursor-pointer p-0"
+                              style="color: var(--m3-amber-fg)"
+                            >
+                              Volver a incluir
+                            </button>
+                          }
+                          <button
+                            type="button"
+                            (click)="jumpToMonth(sk.nextStatement.year, sk.nextStatement.month)"
+                            class="text-[11px] font-bold bg-transparent border-0 cursor-pointer p-0"
+                            style="color: var(--m3-primary)"
+                          >
+                            Ver {{ formatShortMonth(sk.nextStatement.year, sk.nextStatement.month) }} →
+                          </button>
+                        </div>
                       </div>
                     }
                   </div>
@@ -577,15 +741,26 @@ type CardsTab = 'statement' | 'projection' | 'purchases';
                   class="px-4 py-3 flex items-center justify-between gap-2 flex-wrap"
                   style="background: var(--m3-surface-low)"
                 >
-                  <button
-                    type="button"
-                    (click)="openNewPurchase(stmt.card.id)"
-                    class="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
-                    style="background: var(--m3-surface); color: var(--m3-on-surface)"
-                  >
-                    <app-icon name="plus" [size]="14" />
-                    Agregar compra
-                  </button>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      (click)="openNewPurchase(stmt.card.id)"
+                      class="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
+                      style="background: var(--m3-surface); color: var(--m3-on-surface)"
+                    >
+                      <app-icon name="plus" [size]="14" />
+                      Compra
+                    </button>
+                    <button
+                      type="button"
+                      (click)="openNewAdjustment(stmt.card)"
+                      class="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
+                      style="background: var(--m3-surface); color: var(--m3-on-surface)"
+                    >
+                      <app-icon name="plus" [size]="14" />
+                      Ajuste / Reintegro
+                    </button>
+                  </div>
 
                   @if (stmt.pendingCount > 0) {
                     <button
@@ -858,6 +1033,7 @@ export class CardsComponent {
   readonly store = inject(FinanceStoreService);
   readonly fx = inject(ExchangeRateService);
   private readonly bottomSheet = inject(MatBottomSheet);
+  private readonly snack = inject(MatSnackBar);
   readonly String = String;
 
   private readonly now = new Date();
@@ -876,6 +1052,7 @@ export class CardsComponent {
   readonly editingDatesCardId = signal<string | null>(null);
   readonly editClosingDay = signal<number | null>(28);
   readonly editDueDay = signal<number | null>(10);
+  readonly editTaxRatePct = signal<number | null>(1);
 
   parseNullable(val: unknown): number | null {
     return toNullableNumber(val);
@@ -901,6 +1078,7 @@ export class CardsComponent {
     const installments = this.store.activeCardInstallments();
     const fixedExpenses = this.store.activeFixedExpenses();
     const fixedEntries = this.store.activeFixedEntries();
+    const adjustments = this.store.activeCardStatementAdjustments();
 
     return this.store
       .creditCards()
@@ -916,6 +1094,7 @@ export class CardsComponent {
           fixedEntries,
           rate,
           !card.archived,
+          adjustments,
         ),
       )
       .filter((stmt) => !stmt.card.archived || stmt.hasItems);
@@ -956,6 +1135,7 @@ export class CardsComponent {
       this.dollarRate().sell,
       this.monthRateOverrides(),
       this.includeFixedInProjection(),
+      this.store.activeCardStatementAdjustments(),
     );
   });
 
@@ -1096,6 +1276,7 @@ export class CardsComponent {
     this.editingDatesCardId.set(card.id);
     this.editClosingDay.set(d.closingDay);
     this.editDueDay.set(d.dueDay);
+    this.editTaxRatePct.set(getCardArsTaxRatePct(card));
   }
 
   async saveCardDates(cardId: string, applyAsDefault: boolean): Promise<void> {
@@ -1109,6 +1290,97 @@ export class CardsComponent {
       this.editDueDay() ?? fallback.dueDay,
       applyAsDefault,
     );
+    const nextTax = this.editTaxRatePct();
+    if (card && nextTax !== null && nextTax !== getCardArsTaxRatePct(card)) {
+      await this.store.saveCardTaxRate(cardId, nextTax);
+    }
     this.editingDatesCardId.set(null);
+  }
+
+  openNewAdjustment(
+    card: CreditCard,
+    defaultKind?: CardStatementAdjustmentKind,
+    defaultAmountMinorUnits?: number,
+    defaultDescription?: string,
+  ): void {
+    this.bottomSheet.open(CardAdjustmentSheetComponent, {
+      panelClass: 'gastos-bottom-sheet',
+      data: {
+        card,
+        year: this.selectedYear(),
+        month: this.selectedMonth(),
+        defaultKind,
+        defaultAmountMinorUnits,
+        defaultDescription,
+      },
+    });
+  }
+
+  openEditAdjustment(card: CreditCard, adjustment: CardStatementAdjustment): void {
+    this.bottomSheet.open(CardAdjustmentSheetComponent, {
+      panelClass: 'gastos-bottom-sheet',
+      data: {
+        card,
+        year: this.selectedYear(),
+        month: this.selectedMonth(),
+        adjustment,
+      },
+    });
+  }
+
+  async deferFixed(fixedExpenseId: string, name: string): Promise<void> {
+    await this.store.deferFixedToNextStatement(
+      fixedExpenseId,
+      this.selectedYear(),
+      this.selectedMonth(),
+    );
+    const next = addMonths(this.selectedYear(), this.selectedMonth(), 1);
+    this.snack.open(
+      `"${name}" pasó a ${formatShortMonthYear(next.year, next.month)}`,
+      'OK',
+      { duration: 2400 },
+    );
+  }
+
+  async undoDeferFixed(fixedExpenseId: string): Promise<void> {
+    await this.store.undoDeferFixed(fixedExpenseId, this.selectedYear(), this.selectedMonth());
+    this.snack.open('Fijo vuelto a incluir en este resumen', 'OK', { duration: 2000 });
+  }
+
+  async deferInstallment(installmentId: string, description: string): Promise<void> {
+    await this.store.deferCardInstallmentToNextMonth(installmentId);
+    const next = addMonths(this.selectedYear(), this.selectedMonth(), 1);
+    this.snack.open(
+      `"${description}" pasó a ${formatShortMonthYear(next.year, next.month)}`,
+      'OK',
+      { duration: 2400 },
+    );
+  }
+
+  adjustmentKindLabel(kind: CardStatementAdjustmentKind): string {
+    switch (kind) {
+      case 'tax':
+        return 'Impuesto';
+      case 'usd_tax_refundable':
+        return 'Imp. USD a recuperar';
+      case 'credit':
+        return 'Reintegro';
+      case 'minor_untracked':
+        return 'Gastos menores';
+    }
+  }
+
+  adjustmentBg(adj: CardStatementAdjustment): string {
+    if (adj.amountMinorUnits < 0 || adj.kind === 'credit') return 'var(--m3-positive-bg)';
+    if (adj.kind === 'usd_tax_refundable') return 'var(--m3-lavender-bg)';
+    if (adj.kind === 'tax') return 'var(--m3-amber-bg)';
+    return 'var(--m3-primary-container)';
+  }
+
+  adjustmentFg(adj: CardStatementAdjustment): string {
+    if (adj.amountMinorUnits < 0 || adj.kind === 'credit') return 'var(--m3-positive-fg)';
+    if (adj.kind === 'usd_tax_refundable') return 'var(--m3-lavender-fg)';
+    if (adj.kind === 'tax') return 'var(--m3-amber-fg)';
+    return 'var(--m3-on-primary-container)';
   }
 }

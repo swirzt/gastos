@@ -59,7 +59,12 @@ export interface FixedPaySheetData {
 
       <form (ngSubmit)="onSubmit()" class="space-y-4">
         <!-- Estado -->
-        <div class="grid grid-cols-3 gap-1.5 rounded-full p-1" style="background: var(--m3-surface-low)">
+        <div
+          class="grid gap-1.5 rounded-full p-1"
+          [class.grid-cols-3]="expense.paymentMode !== 'credit_card'"
+          [class.grid-cols-4]="expense.paymentMode === 'credit_card'"
+          style="background: var(--m3-surface-low)"
+        >
           <button
             type="button"
             (click)="status.set('paid')"
@@ -78,6 +83,17 @@ export interface FixedPaySheetData {
           >
             Pendiente
           </button>
+          @if (expense.paymentMode === 'credit_card') {
+            <button
+              type="button"
+              (click)="status.set('deferred')"
+              class="rounded-full py-2 text-xs font-bold border-0 cursor-pointer transition"
+              [style.background]="status() === 'deferred' ? 'var(--m3-lavender-bg)' : 'transparent'"
+              [style.color]="status() === 'deferred' ? 'var(--m3-lavender-fg)' : 'var(--m3-on-surface-var)'"
+            >
+              Próx. mes
+            </button>
+          }
           <button
             type="button"
             (click)="status.set('na')"
@@ -90,7 +106,7 @@ export interface FixedPaySheetData {
         </div>
 
         <!-- Monto -->
-        @if (status() !== 'na') {
+        @if (status() !== 'na' && status() !== 'deferred') {
           <div class="rounded-2xl p-3.5" style="background: var(--m3-surface-low)">
             <label class="mb-1 block text-[11px] font-semibold uppercase tracking-wide" style="color: var(--m3-on-surface-var)">
               Monto del período ({{ expense.currency }})
@@ -350,7 +366,7 @@ export class FixedPaySheetComponent {
   });
 
   readonly canSubmit = computed(() => {
-    if (this.status() === 'na') return true;
+    if (this.status() === 'na' || this.status() === 'deferred') return true;
     const amt = Number(this.amountInput() ?? 0);
     if (this.status() === 'paid' && this.expense.paymentMode === 'direct' && this.createTransaction()) {
       return amt > 0 && Boolean(this.originId());
@@ -386,9 +402,18 @@ export class FixedPaySheetComponent {
         year: this.year,
         month: this.month,
         status: st,
-        amountMinorUnits: st === 'na' ? (this.existingEntry?.amountMinorUnits ?? null) : minor,
+        amountMinorUnits:
+          st === 'na'
+            ? (this.existingEntry?.amountMinorUnits ?? null)
+            : st === 'deferred'
+              ? null
+              : minor,
       });
-      this.snack.open('Estado del gasto fijo actualizado', 'OK', { duration: 2200 });
+      this.snack.open(
+        st === 'deferred' ? 'Fijo pasado al próximo resumen' : 'Estado del gasto fijo actualizado',
+        'OK',
+        { duration: 2200 },
+      );
     }
     this.sheetRef.dismiss(true);
   }

@@ -6,9 +6,15 @@ export type ExchangeRateType = 'oficial' | 'bolsa' | 'tarjeta' | 'blue' | 'cript
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 export type CardInstallmentStatus = 'pending' | 'paid';
+export type CardStatementAdjustmentKind =
+  | 'tax'
+  | 'usd_tax_refundable'
+  | 'credit'
+  | 'minor_untracked';
+export type CardStatementAdjustmentStatus = 'pending' | 'paid';
 export type FixedFrequency = 'monthly' | 'annual';
 export type FixedPaymentMode = 'direct' | 'credit_card';
-export type FixedEntryStatus = 'paid' | 'pending' | 'na';
+export type FixedEntryStatus = 'paid' | 'pending' | 'na' | 'deferred';
 export type ExpenseGroupStatus = 'open' | 'settled';
 
 export interface BaseEntity {
@@ -45,6 +51,8 @@ export interface CreditCardStatementDates {
   dueDay: number;
 }
 
+export const DEFAULT_CARD_ARS_TAX_RATE_PCT = 1;
+
 export interface CreditCard extends BaseEntity {
   name: string;
   color: string;
@@ -52,9 +60,19 @@ export interface CreditCard extends BaseEntity {
   dueDay: number;
   /** Overrides opcionales por mes ('YYYY-MM') para cierres y vencimientos variables. */
   statementDateOverrides?: Record<string, CreditCardStatementDates>;
+  /** Porcentaje estimado de impuestos/sellos sobre consumos en ARS (undefined/null => 1% por defecto). */
+  arsTaxRatePct?: number | null;
   supportsArs: boolean;
   supportsUsd: boolean;
   archived: boolean;
+}
+
+export function getCardArsTaxRatePct(card: CreditCard): number {
+  const raw = card.arsTaxRatePct;
+  if (raw === null || raw === undefined || !Number.isFinite(raw)) {
+    return DEFAULT_CARD_ARS_TAX_RATE_PCT;
+  }
+  return Math.max(0, Math.min(100, raw));
 }
 
 export function getCardDatesForMonth(
@@ -147,6 +165,22 @@ export interface CardInstallment extends BaseEntity {
   paymentTransactionId: string | null;
 }
 
+export interface CardStatementAdjustment extends BaseEntity {
+  creditCardId: string;
+  statementYear: number;
+  statementMonth: number;
+  kind: CardStatementAdjustmentKind;
+  description: string;
+  currency: CurrencyCode;
+  /** Con signo en centavos: positivo suma al resumen, negativo resta (reintegro / crédito). */
+  amountMinorUnits: number;
+  status: CardStatementAdjustmentStatus;
+  paymentTransactionId: string | null;
+  /** ID del ajuste origen si este reintegro fue generado automáticamente (ej. percepción USD del mes anterior). */
+  sourceAdjustmentId: string | null;
+  notes: string | null;
+}
+
 export interface FixedGroup extends BaseEntity {
   name: string;
   color: string;
@@ -204,6 +238,7 @@ export type SyncEntityType =
   | 'reconciliation'
   | 'cardPurchase'
   | 'cardInstallment'
+  | 'cardStatementAdjustment'
   | 'fixedGroup'
   | 'fixedExpense'
   | 'fixedEntry'
@@ -230,6 +265,7 @@ export interface BackupPayload {
   reconciliations: Reconciliation[];
   cardPurchases?: CardPurchase[];
   cardInstallments?: CardInstallment[];
+  cardStatementAdjustments?: CardStatementAdjustment[];
   fixedGroups?: FixedGroup[];
   fixedExpenses?: FixedExpense[];
   fixedEntries?: FixedEntry[];

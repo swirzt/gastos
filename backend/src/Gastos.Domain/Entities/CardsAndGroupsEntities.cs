@@ -40,6 +40,8 @@ public class CreditCard : AuditableEntity
     public int ClosingDay { get; set; } = 28;
     public int DueDay { get; set; } = 10;
     public string? StatementDateOverridesJson { get; set; }
+    /// <summary>Porcentaje estimado de impuestos/sellos sobre consumos en ARS (null = 1% por defecto).</summary>
+    public decimal? ArsTaxRatePct { get; set; }
     public bool SupportsArs { get; set; } = true;
     public bool SupportsUsd { get; set; } = true;
     public bool Archived { get; set; }
@@ -76,4 +78,22 @@ public class CardInstallment : AuditableEntity
     public CardInstallmentStatus Status { get; set; } = CardInstallmentStatus.Pending;
     public Guid? PaymentTransactionId { get; set; }
     public Transaction? PaymentTransaction { get; set; }
+}
+
+public class CardStatementAdjustment : AuditableEntity
+{
+    public Guid CreditCardId { get; set; }
+    public CreditCard? CreditCard { get; set; }
+    public int StatementYear { get; set; }
+    public int StatementMonth { get; set; }
+    public CardStatementAdjustmentKind Kind { get; set; } = CardStatementAdjustmentKind.Tax;
+    public required string Description { get; set; }
+    public CurrencyCode Currency { get; set; } = CurrencyCode.ARS;
+    /// <summary>Monto con signo en centavos: positivo suma al resumen, negativo resta (reintegro / crédito).</summary>
+    public long AmountMinorUnits { get; set; }
+    public CardStatementAdjustmentStatus Status { get; set; } = CardStatementAdjustmentStatus.Pending;
+    public Guid? PaymentTransactionId { get; set; }
+    public Transaction? PaymentTransaction { get; set; }
+    public Guid? SourceAdjustmentId { get; set; }
+    public string? Notes { get; set; }
 }

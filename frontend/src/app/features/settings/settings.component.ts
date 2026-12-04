@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
   type CategoryFlow,
   type ExchangeRateType,
+  getCardArsTaxRatePct,
   type OriginKind,
   PASTEL_SWATCHES,
   type ThemeMode,
@@ -289,7 +290,7 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
               </button>
             }
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
             <input
               type="text"
               [ngModel]="newCardName()"
@@ -324,6 +325,22 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
                 [ngModel]="newCardDue()"
                 (ngModelChange)="newCardDue.set(parseNullable($event))"
                 placeholder="10"
+                class="w-full rounded-2xl px-3 py-2 text-sm outline-none"
+                style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+              />
+            </div>
+            <div>
+              <label class="mb-0.5 block text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                Impuesto ARS (%)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.1"
+                [ngModel]="newCardTaxRatePct()"
+                (ngModelChange)="newCardTaxRatePct.set(parseNullable($event))"
+                placeholder="1"
                 class="w-full rounded-2xl px-3 py-2 text-sm outline-none"
                 style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
               />
@@ -364,7 +381,7 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
                     {{ card.name }}
                   </div>
                   <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
-                    Cierre habitual día {{ card.closingDay }} · Vencimiento día {{ card.dueDay }}
+                    Cierre habitual día {{ card.closingDay }} · Vencimiento día {{ card.dueDay }} · Imp. ARS {{ cardTaxRatePct(card) }}%
                   </div>
                 </div>
               </div>
@@ -754,6 +771,7 @@ export class SettingsComponent {
   readonly newCardName = signal('');
   readonly newCardClosing = signal<number | null>(null);
   readonly newCardDue = signal<number | null>(null);
+  readonly newCardTaxRatePct = signal<number | null>(1);
   readonly newCardColor = signal(PASTEL_SWATCHES[5]);
 
   // Dollar manual override
@@ -846,6 +864,10 @@ export class SettingsComponent {
     this.snack.open(isEdit ? 'Billetera actualizada' : 'Billetera agregada', 'OK', { duration: 1800 });
   }
 
+  cardTaxRatePct(card: Parameters<typeof getCardArsTaxRatePct>[0]): number {
+    return getCardArsTaxRatePct(card);
+  }
+
   startEditCard(cardId: string): void {
     const card = this.store.creditCardsMap().get(cardId);
     if (!card) return;
@@ -853,6 +875,7 @@ export class SettingsComponent {
     this.newCardName.set(card.name);
     this.newCardClosing.set(card.closingDay);
     this.newCardDue.set(card.dueDay);
+    this.newCardTaxRatePct.set(getCardArsTaxRatePct(card));
     this.newCardColor.set(card.color);
   }
 
@@ -861,6 +884,7 @@ export class SettingsComponent {
     this.newCardName.set('');
     this.newCardClosing.set(null);
     this.newCardDue.set(null);
+    this.newCardTaxRatePct.set(1);
   }
 
   async addCard(): Promise<void> {
@@ -872,6 +896,7 @@ export class SettingsComponent {
       color: this.newCardColor(),
       closingDay: this.newCardClosing() ?? 28,
       dueDay: this.newCardDue() ?? 10,
+      arsTaxRatePct: this.newCardTaxRatePct() ?? 1,
       supportsArs: true,
       supportsUsd: true,
     });

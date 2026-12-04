@@ -31,7 +31,8 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
         ["fixedExpense"] = 9,
         ["fixedEntry"] = 10,
         ["reconciliation"] = 11,
-        ["reimbursementLink"] = 12
+        ["reimbursementLink"] = 12,
+        ["cardStatementAdjustment"] = 13
     };
 
     public async Task<SyncStatusDto> GetStatusAsync(Guid userId, CancellationToken ct = default)
@@ -156,7 +157,8 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
                 x.Id, x.UserId, x.Name, x.Color, x.ClosingDay, x.DueDay,
                 x.SupportsArs, x.SupportsUsd, x.Archived,
                 x.CreatedAtUtc, x.UpdatedAtUtc, x.DeletedAtUtc,
-                DeserializeStatementOverrides(x.StatementDateOverridesJson)))
+                DeserializeStatementOverrides(x.StatementDateOverridesJson),
+                x.ArsTaxRatePct))
             .ToList();
 
         var transactions = (await Filter(db.Transactions).ToListAsync(ct))
@@ -232,6 +234,16 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
                 x.CreatedAtUtc, x.UpdatedAtUtc, x.DeletedAtUtc))
             .ToList();
 
+        var cardStatementAdjustments = (await Filter(db.CardStatementAdjustments).ToListAsync(ct))
+            .Select(x => new SyncCardStatementAdjustmentDto(
+                x.Id, x.UserId, x.CreditCardId, x.StatementYear, x.StatementMonth,
+                ToAdjustmentKindStr(x.Kind), x.Description, x.Currency.ToString(),
+                x.AmountMinorUnits,
+                x.Status == CardStatementAdjustmentStatus.Paid ? "paid" : "pending",
+                x.PaymentTransactionId, x.SourceAdjustmentId, x.Notes,
+                x.CreatedAtUtc, x.UpdatedAtUtc, x.DeletedAtUtc))
+            .ToList();
+
         return new SyncPullResponse(
             DateTime.UtcNow,
             origins,
@@ -245,7 +257,8 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
             fixedExpenses,
             fixedEntries,
             expenseGroups,
-            reimbursementLinks);
+            reimbursementLinks,
+            cardStatementAdjustments);
     }
 
     private async Task ApplyMutationAsync(Guid userId, SyncMutationDto m, CancellationToken ct)
@@ -287,6 +300,9 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
                 break;
             case "reimbursementLink":
                 await UpsertReimbursementLinkAsync(userId, Deserialize<SyncReimbursementLinkDto>(m.Payload), ct);
+                break;
+            case "cardStatementAdjustment":
+                await UpsertCardStatementAdjustmentAsync(userId, Deserialize<SyncCardStatementAdjustmentDto>(m.Payload), ct);
                 break;
             default:
                 throw new InvalidOperationException($"Tipo de entidad no soportado: {m.EntityType}");
@@ -373,6 +389,10 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
         entity.StatementDateOverridesJson = dto.StatementDateOverrides is { Count: > 0 }
             ? JsonSerializer.Serialize(dto.StatementDateOverrides, JsonOpts)
             : null;
+        if (dto.ArsTaxRatePct.HasValue)
+        {
+            entity.ArsTaxRatePct = Math.Clamp(dto.ArsTaxRatePct.Value, 0m, 100m);
+        }
         entity.SupportsArs = dto.SupportsArs;
         entity.SupportsUsd = dto.SupportsUsd;
         entity.Archived = dto.Archived;
@@ -595,6 +615,32 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
         if (existing is null) db.ReimbursementLinks.Add(entity);
     }
 
+    private async Task UpsertCardStatementAdjustmentAsync(Guid userId, SyncCardStatementAdjustmentDto dto, CancellationToken ct)
+    {
+        var existing = await db.CardStatementAdjustments.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == dto.Id, ct);
+        if (existing is not null && existing.UserId != userId) throw new UnauthorizedAccessException();
+        if (ShouldSkipLww(existing, dto.UpdatedAtUtc)) return;
+
+        var entity = existing ?? new CardStatementAdjustment { Id = dto.Id, UserId = userId, Description = dto.Description };
+        entity.CreditCardId = dto.CreditCardId;
+        entity.StatementYear = dto.StatementYear;
+        entity.StatementMonth = dto.StatementMonth;
+        entity.Kind = ParseAdjustmentKind(dto.Kind);
+        entity.Description = dto.Description;
+        entity.Currency = ParseCurrency(dto.Currency);
+        entity.AmountMinorUnits = dto.AmountMinorUnits;
+        entity.Status = string.Equals(dto.Status, "paid", StringComparison.OrdinalIgnoreCase)
+            ? CardStatementAdjustmentStatus.Paid
+            : CardStatementAdjustmentStatus.Pending;
+        entity.PaymentTransactionId = dto.PaymentTransactionId;
+        entity.SourceAdjustmentId = dto.SourceAdjustmentId;
+        entity.Notes = dto.Notes;
+        entity.CreatedAtUtc = EnsureUtc(dto.CreatedAtUtc);
+        entity.UpdatedAtUtc = EnsureUtc(dto.UpdatedAtUtc);
+        entity.DeletedAtUtc = dto.DeletedAtUtc.HasValue ? EnsureUtc(dto.DeletedAtUtc.Value) : null;
+        if (existing is null) db.CardStatementAdjustments.Add(entity);
+    }
+
     private static OriginKind ParseOriginKind(string val) => val.ToLowerInvariant() switch
     {
         "cash" => OriginKind.Cash,
@@ -646,6 +692,7 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
     {
         "paid" => FixedEntryStatus.Paid,
         "na" or "notapplicable" => FixedEntryStatus.NotApplicable,
+        "deferred" => FixedEntryStatus.Deferred,
         _ => FixedEntryStatus.Pending
     };
 
@@ -653,6 +700,23 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
     {
         FixedEntryStatus.Paid => "paid",
         FixedEntryStatus.NotApplicable => "na",
+        FixedEntryStatus.Deferred => "deferred",
         _ => "pending"
+    };
+
+    private static CardStatementAdjustmentKind ParseAdjustmentKind(string val) => val.ToLowerInvariant() switch
+    {
+        "usd_tax_refundable" or "usdtaxrefundable" => CardStatementAdjustmentKind.UsdTaxRefundable,
+        "credit" => CardStatementAdjustmentKind.Credit,
+        "minor_untracked" or "minoruntracked" => CardStatementAdjustmentKind.MinorUntracked,
+        _ => CardStatementAdjustmentKind.Tax
+    };
+
+    private static string ToAdjustmentKindStr(CardStatementAdjustmentKind kind) => kind switch
+    {
+        CardStatementAdjustmentKind.UsdTaxRefundable => "usd_tax_refundable",
+        CardStatementAdjustmentKind.Credit => "credit",
+        CardStatementAdjustmentKind.MinorUntracked => "minor_untracked",
+        _ => "tax"
     };
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type CardInstallment,
   type CardPurchase,
+  type CardStatementAdjustment,
   type CreditCard,
   type FixedEntry,
   type FixedExpense,
@@ -200,9 +201,11 @@ describe('phase2-calculations', () => {
 
     expect(stmt.installments.length).toBe(2);
     expect(stmt.fixedItems.length).toBe(2); // excluye f-inactive
-    expect(stmt.pendingArs).toBe(15500000); // 100.000 + 55.000
+    expect(stmt.pendingConsumptionsArs).toBe(15500000); // 100.000 + 55.000
+    expect(stmt.estimatedArsTaxMinorUnits).toBe(155000); // 1% estimado por defecto ($1.550)
+    expect(stmt.pendingArs).toBe(15655000); // 155.000 + 1% (1.550)
     expect(stmt.pendingUsd).toBe(4000); // US$ 20 + US$ 20
-    expect(stmt.pendingPesifiedArs).toBe(15500000 + pesifyUsdMinorUnits(4000, 1200));
+    expect(stmt.pendingPesifiedArs).toBe(15655000 + pesifyUsdMinorUnits(4000, 1200));
     expect(stmt.isFullyPaid).toBe(false);
     expect(stmt.pendingCount).toBe(4);
   });
@@ -312,13 +315,15 @@ describe('phase2-calculations', () => {
     expect(novStmt.skippedFixedItems[0].nextStatement).toEqual({ year: 2026, month: 12 });
     expect(novStmt.pendingArs).toBe(0);
 
-    // Diciembre 2026: caen AMBOS cobros (27/10 y 27/11) => 2x monto estimado
+    // Diciembre 2026: caen AMBOS cobros (27/10 y 27/11) => 2x monto estimado + 1% impuesto ARS
     const decStmt = computeCardStatement(bbvaEarlyNov, 2026, 12, [], [], [primeVideo], [], 1200);
     expect(decStmt.fixedItems.length).toBe(1);
     expect(decStmt.fixedItems[0].chargeCount).toBe(2);
     expect(decStmt.fixedItems[0].chargeDateLabels).toEqual(['27/10', '27/11']);
     expect(decStmt.fixedItems[0].effectiveAmountMinorUnits).toBe(786379 * 2);
-    expect(decStmt.pendingArs).toBe(786379 * 2);
+    expect(decStmt.pendingConsumptionsArs).toBe(786379 * 2);
+    expect(decStmt.estimatedArsTaxMinorUnits).toBe(Math.round(786379 * 2 * 0.01));
+    expect(decStmt.pendingArs).toBe(786379 * 2 + Math.round(786379 * 2 * 0.01));
 
     // Incluso después de pagar el resumen doble de Diciembre, Enero 2027 vuelve a sugerir 1x unitario
     const paidDecEntry: FixedEntry = {
@@ -368,5 +373,177 @@ describe('phase2-calculations', () => {
     expect(getFixedChargeDatesInStatement(cardMp, 2026, 11, 4)).toEqual([]);
     const decHits = getFixedChargeDatesInStatement(cardMp, 2026, 12, 4);
     expect(decHits.map((h) => h.shortLabel)).toEqual(['04/11', '04/12']);
+  });
+
+  it('applies configurable ARS tax rate, skips estimated tax on historical paid statements, and honors explicit adjustments/credits', () => {
+    const cardZeroTax: CreditCard = { ...cardBbva, arsTaxRatePct: 0 };
+    const cardCustomTax: CreditCard = { ...cardBbva, arsTaxRatePct: 1.5 };
+
+    const purchase: CardPurchase = {
+      ...baseMeta,
+      id: 'p-tax',
+      creditCardId: cardBbva.id,
+      description: 'Compra ARS',
+      categoryId: null,
+      currency: 'ARS',
+      totalAmountMinorUnits: 10000000, // $ 100.000
+      installmentsCount: 1,
+      firstStatementYear: 2026,
+      firstStatementMonth: 12,
+      isReimbursable: false,
+      groupId: null,
+      notes: null,
+    };
+
+    const pendingInst: CardInstallment = {
+      ...baseMeta,
+      id: 'i-tax-pending',
+      purchaseId: purchase.id,
+      statementYear: 2026,
+      statementMonth: 12,
+      installmentNumber: 1,
+      amountMinorUnits: 10000000,
+      status: 'pending',
+      paymentTransactionId: null,
+    };
+
+    // 1) Tarjeta con 0% no suma impuesto estimado
+    const zeroStmt = computeCardStatement(cardZeroTax, 2026, 12, [purchase], [pendingInst], [], [], 1200);
+    expect(zeroStmt.estimatedArsTaxMinorUnits).toBe(0);
+    expect(zeroStmt.pendingArs).toBe(10000000);
+
+    // 2) Tarjeta con 1.5% estima $ 1.500
+    const customStmt = computeCardStatement(cardCustomTax, 2026, 12, [purchase], [pendingInst], [], [], 1200);
+    expect(customStmt.estimatedArsTaxMinorUnits).toBe(150000);
+    expect(customStmt.pendingArs).toBe(10150000);
+
+    // 3) Resumen ya pagado históricamente (sin ajuste guardado) NO inventa impuesto estimado retroactivo
+    const paidInst: CardInstallment = { ...pendingInst, status: 'paid' };
+    const paidStmt = computeCardStatement(cardBbva, 2026, 12, [purchase], [paidInst], [], [], 1200);
+    expect(paidStmt.estimatedArsTaxMinorUnits).toBe(0);
+    expect(paidStmt.totalArs).toBe(10000000);
+    expect(paidStmt.isFullyPaid).toBe(true);
+
+    // 4) Ajustes explícitos: sellos reales (reemplaza estimado), reintegro negativo y peajes
+    const adjustments: CardStatementAdjustment[] = [
+      {
+        ...baseMeta,
+        id: 'adj-tax',
+        creditCardId: cardBbva.id,
+        statementYear: 2026,
+        statementMonth: 12,
+        kind: 'tax',
+        description: 'Sellos reales',
+        currency: 'ARS',
+        amountMinorUnits: 120000, // +$1.200
+        status: 'pending',
+        paymentTransactionId: null,
+        sourceAdjustmentId: null,
+        notes: null,
+      },
+      {
+        ...baseMeta,
+        id: 'adj-refund',
+        creditCardId: cardBbva.id,
+        statementYear: 2026,
+        statementMonth: 12,
+        kind: 'credit',
+        description: 'Reintegro impuesto USD (Nov 26)',
+        currency: 'ARS',
+        amountMinorUnits: -2500000, // -$25.000
+        status: 'pending',
+        paymentTransactionId: null,
+        sourceAdjustmentId: 'adj-prev-usd',
+        notes: null,
+      },
+      {
+        ...baseMeta,
+        id: 'adj-peaje',
+        creditCardId: cardBbva.id,
+        statementYear: 2026,
+        statementMonth: 12,
+        kind: 'minor_untracked',
+        description: 'Peajes',
+        currency: 'ARS',
+        amountMinorUnits: 450000, // +$4.500
+        status: 'pending',
+        paymentTransactionId: null,
+        sourceAdjustmentId: null,
+        notes: null,
+      },
+    ];
+
+    const adjustedStmt = computeCardStatement(
+      cardBbva,
+      2026,
+      12,
+      [purchase],
+      [pendingInst],
+      [],
+      [],
+      1200,
+      true,
+      adjustments,
+    );
+    expect(adjustedStmt.hasExplicitTaxAdjustment).toBe(true);
+    expect(adjustedStmt.estimatedArsTaxMinorUnits).toBe(0);
+    // 100.000 + 1.200 - 25.000 + 4.500 = 80.700
+    expect(adjustedStmt.pendingArs).toBe(8070000);
+  });
+
+  it('carries over manually deferred credit-card fixed expenses into the next statement as 2x and normalizes afterward', () => {
+    const netflix: FixedExpense = {
+      ...baseMeta,
+      id: 'f-netflix',
+      name: 'Netflix',
+      groupId: null,
+      frequency: 'monthly',
+      currency: 'ARS',
+      paymentMode: 'credit_card',
+      defaultCategoryId: null,
+      defaultOriginId: null,
+      creditCardId: cardBbva.id,
+      dueDay: 28, // Cae justo el día de cierre, pero en Nov no entró
+      defaultAmountMinorUnits: 1500000, // $ 15.000
+      notes: null,
+      active: true,
+    };
+
+    const deferredNov: FixedEntry = {
+      ...baseMeta,
+      id: 'fe-netflix-nov',
+      fixedExpenseId: netflix.id,
+      year: 2026,
+      month: 11,
+      status: 'deferred',
+      amountMinorUnits: null,
+      linkedTransactionId: null,
+    };
+
+    // En Noviembre queda fuera del resumen con motivo 'deferred'
+    const novStmt = computeCardStatement(cardBbva, 2026, 11, [], [], [netflix], [deferredNov], 1200);
+    expect(novStmt.fixedItems.length).toBe(0);
+    expect(novStmt.skippedFixedItems.length).toBe(1);
+    expect(novStmt.skippedFixedItems[0].reason).toBe('deferred');
+    expect(novStmt.skippedFixedItems[0].nextStatement).toEqual({ year: 2026, month: 12 });
+
+    // En Diciembre cae doble (su cobro normal + el diferido de Noviembre)
+    const decStmt = computeCardStatement(cardBbva, 2026, 12, [], [], [netflix], [deferredNov], 1200);
+    expect(decStmt.fixedItems.length).toBe(1);
+    expect(decStmt.fixedItems[0].chargeCount).toBe(2);
+    expect(decStmt.fixedItems[0].effectiveAmountMinorUnits).toBe(3000000);
+
+    // Al pagar Diciembre por $30.000, Enero 2027 vuelve a sugerir $15.000 (1x)
+    const paidDec: FixedEntry = {
+      ...baseMeta,
+      id: 'fe-netflix-dec',
+      fixedExpenseId: netflix.id,
+      year: 2026,
+      month: 12,
+      status: 'paid',
+      amountMinorUnits: 3000000,
+      linkedTransactionId: null,
+    };
+    expect(getSuggestedFixedAmount(netflix, [deferredNov, paidDec], 2027, 1, cardBbva)).toBe(1500000);
   });
 });

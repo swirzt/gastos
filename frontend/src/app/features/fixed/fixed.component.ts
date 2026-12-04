@@ -3,9 +3,11 @@ import { MatBottomSheet } from '@angular/material/bottom-sheet';
 import { RouterLink } from '@angular/router';
 import {
   type FixedEntry,
+  type FixedEntryStatus,
   type FixedExpense,
   type FixedGroup,
   formatMonthLabel,
+  formatShortMonthYear,
   SHORT_MONTH_NAMES,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
@@ -13,6 +15,7 @@ import { PrivacyService } from '../../core/services/privacy.service';
 import {
   addMonths,
   computeMonthlyVariationPercent,
+  getDeferredFixedCarryoverMonths,
   getFixedChargeDatesInStatement,
   getSuggestedFixedAmount,
   pesifyUsdMinorUnits,
@@ -28,7 +31,7 @@ interface ChecklistRow {
   expense: FixedExpense;
   group: FixedGroup | null;
   entry: FixedEntry | null;
-  status: 'paid' | 'pending' | 'na';
+  status: FixedEntryStatus;
   amountMinorUnits: number;
   isEstimated: boolean;
   prevAmountMinorUnits: number | null;
@@ -379,30 +382,38 @@ interface ChecklistRow {
             </section>
           }
 
-          <!-- N/A del mes -->
+          <!-- N/A o diferidos del mes -->
           @if (naRows().length > 0) {
             <section class="space-y-2">
               <h2 class="px-1 text-xs font-bold uppercase tracking-wide" style="color: var(--m3-on-surface-var)">
-                No aplica este mes ({{ naRows().length }})
+                No aplica / Pasa al próximo mes ({{ naRows().length }})
               </h2>
               <div class="m3-card divide-y" style="border-color: var(--m3-outline)">
                 @for (row of naRows(); track row.expense.id) {
                   <button
                     type="button"
-                    (click)="openPaySheet(row, 'na')"
-                    class="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left bg-transparent border-0 cursor-pointer opacity-70 hover:opacity-100"
+                    (click)="openPaySheet(row, row.status)"
+                    class="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left bg-transparent border-0 cursor-pointer opacity-75 hover:opacity-100"
                     style="color: var(--m3-on-surface)"
                   >
                     <div class="min-w-0">
                       <span class="text-xs font-semibold">{{ row.expense.name }}</span>
-                      @if (row.skippedByCardClosing) {
+                      @if (row.status === 'deferred') {
+                        <span class="ml-1.5 text-[10px]" style="color: var(--m3-on-surface-var)">
+                          · No entró en cierre de {{ row.cardName }} (pasa al mes sig.)
+                        </span>
+                      } @else if (row.skippedByCardClosing) {
                         <span class="ml-1.5 text-[10px]" style="color: var(--m3-on-surface-var)">
                           · Sin cobro por cierre de {{ row.cardName }} (pasa al mes sig.)
                         </span>
                       }
                     </div>
-                    <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0" style="background: var(--m3-surface-low)">
-                      {{ row.skippedByCardClosing ? 'Cierre TC' : 'N/A' }}
+                    <span
+                      class="rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0"
+                      [style.background]="row.status === 'deferred' ? 'var(--m3-lavender-bg)' : 'var(--m3-surface-low)'"
+                      [style.color]="row.status === 'deferred' ? 'var(--m3-lavender-fg)' : 'var(--m3-on-surface-var)'"
+                    >
+                      {{ row.status === 'deferred' ? 'Próx. mes' : row.skippedByCardClosing ? 'Cierre TC' : 'N/A' }}
                     </span>
                   </button>
                 }
@@ -563,6 +574,8 @@ interface ChecklistRow {
                           >
                             @if (cell.status === 'na') {
                               N/A
+                            } @else if (cell.status === 'deferred') {
+                              →
                             } @else if (cell.amountMinorUnits != null && cell.amountMinorUnits > 0) {
                               {{ formatCompactCell(cell.amountMinorUnits, row.expense.currency) }}
                             } @else if (cell.status === 'paid') {
@@ -854,18 +867,26 @@ export class FixedComponent {
       const chargesInWindow = hasCardChargeDay
         ? getFixedChargeDatesInStatement(card!, year, month, expense.dueDay!)
         : [];
-      const chargeCount = hasCardChargeDay ? chargesInWindow.length : 1;
-      const chargeDateLabels = chargesInWindow.map((c) => c.shortLabel);
+      const deferredCarry =
+        expense.paymentMode === 'credit_card'
+          ? getDeferredFixedCarryoverMonths(expense.id, year, month, allEntries)
+          : [];
+      const baseChargeCount = hasCardChargeDay ? chargesInWindow.length : 1;
+      const chargeCount = baseChargeCount + deferredCarry.length;
+      const chargeDateLabels = [
+        ...chargesInWindow.map((c) => c.shortLabel),
+        ...deferredCarry.map((d) => `dif. ${formatShortMonthYear(d.year, d.month)}`),
+      ];
       const skippedByCardClosing = hasCardChargeDay && chargeCount === 0 && !entry;
 
-      const status: 'paid' | 'pending' | 'na' = skippedByCardClosing
+      const status: FixedEntryStatus = skippedByCardClosing
         ? 'na'
         : (entry?.status ?? 'pending');
       const hasExact = entry?.amountMinorUnits != null && entry.amountMinorUnits > 0;
       const unitSuggested = getSuggestedFixedAmount(expense, allEntries, year, month, card);
       const amount = hasExact
         ? entry!.amountMinorUnits!
-        : status === 'na'
+        : status === 'na' || status === 'deferred'
           ? 0
           : unitSuggested * Math.max(chargeCount, 1);
 
@@ -903,13 +924,17 @@ export class FixedComponent {
     this.checklistRows().filter((r) => r.status === 'pending'),
   );
   readonly paidRows = computed(() => this.checklistRows().filter((r) => r.status === 'paid'));
-  readonly naRows = computed(() => this.checklistRows().filter((r) => r.status === 'na'));
+  readonly naRows = computed(() =>
+    this.checklistRows().filter((r) => r.status === 'na' || r.status === 'deferred'),
+  );
 
   readonly monthSummary = computed(() => {
     const year = this.selectedYear();
     const month = this.selectedMonth();
     const prev = addMonths(year, month, -1);
-    const rows = this.checklistRows().filter((r) => r.status !== 'na');
+    const rows = this.checklistRows().filter(
+      (r) => r.status !== 'na' && r.status !== 'deferred',
+    );
 
     let totalArs = 0;
     let totalUsd = 0;
@@ -922,7 +947,14 @@ export class FixedComponent {
     const expMap = new Map(this.allMonthlyExpenses().map((e) => [e.id, e]));
     let prevArs = 0;
     for (const entry of this.store.activeFixedEntries()) {
-      if (entry.year !== prev.year || entry.month !== prev.month || entry.status === 'na') continue;
+      if (
+        entry.year !== prev.year ||
+        entry.month !== prev.month ||
+        entry.status === 'na' ||
+        entry.status === 'deferred'
+      ) {
+        continue;
+      }
       const exp = expMap.get(entry.fixedExpenseId);
       if (exp && exp.currency === 'ARS' && entry.amountMinorUnits) {
         prevArs += entry.amountMinorUnits;
@@ -974,10 +1006,13 @@ export class FixedComponent {
         const cells = Array.from({ length: 12 }, (_, idx) => {
           const month = idx + 1;
           const entry = entryByKey.get(`${expense.id}:${month}`) ?? null;
-          const status: 'paid' | 'pending' | 'na' | 'empty' = entry
+          const status: FixedEntryStatus | 'empty' = entry
             ? entry.status
             : 'empty';
-          const amt = entry?.status !== 'na' ? (entry?.amountMinorUnits ?? null) : null;
+          const amt =
+            entry?.status !== 'na' && entry?.status !== 'deferred'
+              ? (entry?.amountMinorUnits ?? null)
+              : null;
           if (amt != null && amt > 0) {
             yearTotal += amt;
             const arsAmt =
@@ -1047,9 +1082,9 @@ export class FixedComponent {
         return {
           expense,
           entry,
-          status: (entry?.status ?? 'pending') as 'paid' | 'pending' | 'na',
+          status: (entry?.status ?? 'pending') as FixedEntryStatus,
           amountMinorUnits:
-            entry?.status === 'na'
+            entry?.status === 'na' || entry?.status === 'deferred'
               ? 0
               : (entry?.amountMinorUnits ?? expense.defaultAmountMinorUnits ?? 0),
         };
@@ -1066,6 +1101,7 @@ export class FixedComponent {
           e.month >= 1 &&
           e.month <= 12 &&
           e.status !== 'na' &&
+          e.status !== 'deferred' &&
           e.amountMinorUnits != null &&
           e.amountMinorUnits > 0,
       );
@@ -1129,15 +1165,17 @@ export class FixedComponent {
     return pct > 0 ? 'var(--m3-negative-fg)' : 'var(--m3-positive-fg)';
   }
 
-  cellBg(status: 'paid' | 'pending' | 'na' | 'empty'): string {
+  cellBg(status: FixedEntryStatus | 'empty'): string {
     if (status === 'paid') return 'var(--m3-positive-bg)';
     if (status === 'pending') return 'var(--m3-amber-bg)';
+    if (status === 'deferred') return 'var(--m3-lavender-bg)';
     return 'var(--m3-surface-low)';
   }
 
-  cellFg(status: 'paid' | 'pending' | 'na' | 'empty'): string {
+  cellFg(status: FixedEntryStatus | 'empty'): string {
     if (status === 'paid') return 'var(--m3-positive-fg)';
     if (status === 'pending') return 'var(--m3-amber-fg)';
+    if (status === 'deferred') return 'var(--m3-lavender-fg)';
     return 'var(--m3-on-surface-var)';
   }
 
@@ -1165,7 +1203,7 @@ export class FixedComponent {
     });
   }
 
-  openPaySheet(row: ChecklistRow, defaultStatus: 'paid' | 'pending' | 'na'): void {
+  openPaySheet(row: ChecklistRow, defaultStatus: FixedEntryStatus): void {
     this.bottomSheet.open(FixedPaySheetComponent, {
       panelClass: 'gastos-bottom-sheet',
       data: {

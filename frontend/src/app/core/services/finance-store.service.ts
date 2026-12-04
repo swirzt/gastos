@@ -6,6 +6,9 @@ import {
   type BackupPayload,
   type CardInstallment,
   type CardPurchase,
+  type CardStatementAdjustment,
+  type CardStatementAdjustmentKind,
+  type CardStatementAdjustmentStatus,
   type Category,
   type CategoryFlow,
   type CreditCard,
@@ -20,6 +23,7 @@ import {
   type FixedGroup,
   type FixedPaymentMode,
   formatMonthLabel,
+  formatShortMonthYear,
   generateId,
   LOCAL_USER_ID,
   type Origin,
@@ -92,6 +96,7 @@ export interface SaveCreditCardInput {
   color: string;
   closingDay: number;
   dueDay: number;
+  arsTaxRatePct?: number | null;
   supportsArs: boolean;
   supportsUsd: boolean;
 }
@@ -111,6 +116,22 @@ export interface SaveCardPurchaseInput {
   notes?: string | null;
 }
 
+export interface SaveCardStatementAdjustmentInput {
+  id?: string;
+  creditCardId: string;
+  statementYear: number;
+  statementMonth: number;
+  kind: CardStatementAdjustmentKind;
+  description: string;
+  currency: CurrencyCode;
+  /** Con signo en centavos: positivo suma al resumen, negativo resta (reintegro / crédito). */
+  amountMinorUnits: number;
+  status?: CardStatementAdjustmentStatus;
+  notes?: string | null;
+  /** Si kind === 'usd_tax_refundable', genera automáticamente el reintegro negativo esperado en el resumen del mes siguiente. */
+  createNextMonthRefund?: boolean;
+}
+
 export interface PayCardStatementInput {
   creditCardId: string;
   year: number;
@@ -118,10 +139,24 @@ export interface PayCardStatementInput {
   paymentDate: string;
   arsOriginId: string;
   usdOriginId: string | null;
-  /** Subtotal ARS editable (cuotas + fijos TC ARS). */
+  /** Subtotal ARS editable (cuotas + fijos TC ARS incluidos). */
   arsAmountMinorUnits: number;
-  /** Impuestos / sellos bancarios opcionales en ARS. */
+  /** Impuestos / sellos bancarios definitivos en ARS (reemplaza la estimación automática). */
   bankTaxesArsMinorUnits: number;
+  /** Percepción / impuesto USD pagado en ARS que el banco reintegra al cierre siguiente. */
+  usdRefundableTaxArsMinorUnits?: number;
+  /** Si true (default), crea automáticamente el reintegro esperado en el mes siguiente para usdRefundableTaxArsMinorUnits. */
+  createNextMonthUsdTaxRefund?: boolean;
+  /** Reintegro / bonificación adicional en ARS (valor positivo; se guarda como crédito negativo). */
+  extraCreditArsMinorUnits?: number;
+  extraCreditDescription?: string | null;
+  /** Diferencia por gastos menores sin detallar (ej. peajes) en ARS (con signo). */
+  minorUntrackedArsMinorUnits?: number;
+  minorUntrackedDescription?: string | null;
+  /** Cuotas pendientes que NO entraron en este cierre y deben pasarse al próximo resumen. */
+  excludedInstallmentIds?: string[];
+  /** Fijos TC pendientes que NO entraron en este cierre y deben diferirse al próximo resumen. */
+  excludedFixedExpenseIds?: string[];
   /** Cómo se pagan los consumos USD del resumen. */
   usdPaymentMode: 'usd_account' | 'pesified' | 'none';
   usdAmountMinorUnits: number;
@@ -216,6 +251,7 @@ export class FinanceStoreService {
   readonly reconciliations = signal<Reconciliation[]>([]);
   readonly cardPurchases = signal<CardPurchase[]>([]);
   readonly cardInstallments = signal<CardInstallment[]>([]);
+  readonly cardStatementAdjustments = signal<CardStatementAdjustment[]>([]);
   readonly fixedGroups = signal<FixedGroup[]>([]);
   readonly fixedExpenses = signal<FixedExpense[]>([]);
   readonly fixedEntries = signal<FixedEntry[]>([]);
@@ -273,6 +309,10 @@ export class FinanceStoreService {
 
   readonly activeCardInstallments = computed(() =>
     this.cardInstallments().filter((i) => !i.deletedAtUtc),
+  );
+
+  readonly activeCardStatementAdjustments = computed(() =>
+    this.cardStatementAdjustments().filter((a) => !a.deletedAtUtc),
   );
 
   readonly activeFixedGroups = computed(() =>
@@ -396,7 +436,7 @@ export class FinanceStoreService {
   });
 
   /**
-   * Totales pendientes de tarjetas del mes en curso (cuotas + fijos con débito automático en TC).
+   * Totales pendientes de tarjetas del mes en curso (cuotas + fijos TC + impuesto ARS estimado + ajustes/reintegros).
    * Se descuenta automáticamente del Disponible Real en la pantalla de Inicio.
    */
   readonly currentMonthCardsPending = computed(() => {
@@ -409,6 +449,7 @@ export class FinanceStoreService {
     const installments = this.activeCardInstallments();
     const fixedExpenses = this.activeFixedExpenses();
     const fixedEntries = this.activeFixedEntries();
+    const adjustments = this.activeCardStatementAdjustments();
 
     let pendingArs = 0;
     let pendingUsd = 0;
@@ -425,9 +466,10 @@ export class FinanceStoreService {
         fixedEntries,
         rate,
         true,
+        adjustments,
       );
-      pendingArs += stmt.pendingArs;
-      pendingUsd += stmt.pendingUsd;
+      pendingArs += Math.max(0, stmt.pendingArs);
+      pendingUsd += Math.max(0, stmt.pendingUsd);
       if (stmt.pendingCount > 0) cardsWithPending++;
     }
 
@@ -475,7 +517,7 @@ export class FinanceStoreService {
     let pending = 0;
     for (const f of monthly) {
       const e = entryMap.get(f.id);
-      if (e?.status === 'na') continue;
+      if (e?.status === 'na' || e?.status === 'deferred') continue;
       if (!e && f.paymentMode === 'credit_card' && f.creditCardId && f.dueDay != null) {
         const card = cardsMap.get(f.creditCardId);
         if (card && getFixedChargeDatesInStatement(card, year, month, f.dueDay).length === 0) {
@@ -513,6 +555,9 @@ export class FinanceStoreService {
     liveQuery(() => db.cardPurchases.toArray()).subscribe((rows) => this.cardPurchases.set(rows));
     liveQuery(() => db.cardInstallments.toArray()).subscribe((rows) =>
       this.cardInstallments.set(rows),
+    );
+    liveQuery(() => db.cardStatementAdjustments.toArray()).subscribe((rows) =>
+      this.cardStatementAdjustments.set(rows),
     );
     liveQuery(() => db.fixedGroups.toArray()).subscribe((rows) => this.fixedGroups.set(rows));
     liveQuery(() => db.fixedExpenses.toArray()).subscribe((rows) => this.fixedExpenses.set(rows));
@@ -769,6 +814,12 @@ export class FinanceStoreService {
   async saveCreditCard(input: SaveCreditCardInput): Promise<CreditCard> {
     const now = new Date().toISOString();
     const existing = input.id ? await db.creditCards.get(input.id) : undefined;
+    const rawTax =
+      input.arsTaxRatePct !== undefined ? input.arsTaxRatePct : existing?.arsTaxRatePct;
+    const arsTaxRatePct =
+      rawTax !== null && rawTax !== undefined && Number.isFinite(rawTax)
+        ? Math.max(0, Math.min(100, Number(rawTax)))
+        : undefined;
     const record: CreditCard = {
       id: existing?.id ?? generateId(),
       userId: LOCAL_USER_ID,
@@ -777,6 +828,7 @@ export class FinanceStoreService {
       closingDay: Math.min(31, Math.max(1, input.closingDay)),
       dueDay: Math.min(31, Math.max(1, input.dueDay)),
       statementDateOverrides: existing?.statementDateOverrides,
+      arsTaxRatePct,
       supportsArs: input.supportsArs,
       supportsUsd: input.supportsUsd,
       archived: existing?.archived ?? false,
@@ -789,6 +841,23 @@ export class FinanceStoreService {
       await this.enqueueMutation('creditCard', record.id, 'upsert', record);
     });
     return record;
+  }
+
+  async saveCardTaxRate(cardId: string, arsTaxRatePct: number): Promise<void> {
+    const existing = await db.creditCards.get(cardId);
+    if (!existing) return;
+    const safeRate = Number.isFinite(arsTaxRatePct)
+      ? Math.max(0, Math.min(100, Number(arsTaxRatePct)))
+      : 1;
+    const updated: CreditCard = {
+      ...existing,
+      arsTaxRatePct: safeRate,
+      updatedAtUtc: new Date().toISOString(),
+    };
+    await db.transaction('rw', [db.creditCards, db.syncOutbox], async () => {
+      await db.creditCards.put(updated);
+      await this.enqueueMutation('creditCard', cardId, 'upsert', updated);
+    });
   }
 
   async saveCardStatementDates(
@@ -966,6 +1035,182 @@ export class FinanceStoreService {
     });
   }
 
+  async saveCardStatementAdjustment(
+    input: SaveCardStatementAdjustmentInput,
+  ): Promise<CardStatementAdjustment> {
+    const now = new Date().toISOString();
+    const existing = input.id ? await db.cardStatementAdjustments.get(input.id) : undefined;
+    const amountMinorUnits = Math.round(input.amountMinorUnits);
+
+    const record: CardStatementAdjustment = {
+      id: existing?.id ?? generateId(),
+      userId: LOCAL_USER_ID,
+      creditCardId: input.creditCardId,
+      statementYear: input.statementYear,
+      statementMonth: input.statementMonth,
+      kind: input.kind,
+      description: input.description.trim(),
+      currency: input.currency,
+      amountMinorUnits,
+      status: input.status ?? existing?.status ?? 'pending',
+      paymentTransactionId: existing?.paymentTransactionId ?? null,
+      sourceAdjustmentId: existing?.sourceAdjustmentId ?? null,
+      notes: input.notes?.trim() || null,
+      createdAtUtc: existing?.createdAtUtc ?? now,
+      updatedAtUtc: now,
+      deletedAtUtc: null,
+    };
+
+    let autoRefund: CardStatementAdjustment | null = null;
+    if (
+      record.kind === 'usd_tax_refundable' &&
+      input.createNextMonthRefund &&
+      record.amountMinorUnits > 0
+    ) {
+      const nextYm = addMonths(record.statementYear, record.statementMonth, 1);
+      const existingLinked = (
+        await db.cardStatementAdjustments.where('sourceAdjustmentId').equals(record.id).toArray()
+      ).find((a) => !a.deletedAtUtc);
+
+      autoRefund = {
+        id: existingLinked?.id ?? generateId(),
+        userId: LOCAL_USER_ID,
+        creditCardId: record.creditCardId,
+        statementYear: nextYm.year,
+        statementMonth: nextYm.month,
+        kind: 'credit',
+        description: `Reintegro impuesto USD (${formatShortMonthYear(record.statementYear, record.statementMonth)})`,
+        currency: record.currency,
+        amountMinorUnits: -Math.abs(record.amountMinorUnits),
+        status: existingLinked?.status ?? 'pending',
+        paymentTransactionId: existingLinked?.paymentTransactionId ?? null,
+        sourceAdjustmentId: record.id,
+        notes: 'Generado automáticamente al registrar percepción USD reintegrable',
+        createdAtUtc: existingLinked?.createdAtUtc ?? now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+    }
+
+    await db.transaction('rw', [db.cardStatementAdjustments, db.syncOutbox], async () => {
+      await db.cardStatementAdjustments.put(record);
+      await this.enqueueMutation('cardStatementAdjustment', record.id, 'upsert', record);
+      if (autoRefund) {
+        await db.cardStatementAdjustments.put(autoRefund);
+        await this.enqueueMutation('cardStatementAdjustment', autoRefund.id, 'upsert', autoRefund);
+      }
+    });
+
+    return record;
+  }
+
+  async deleteCardStatementAdjustment(id: string): Promise<void> {
+    const existing = await db.cardStatementAdjustments.get(id);
+    if (!existing) return;
+    const now = new Date().toISOString();
+    const deleted: CardStatementAdjustment = { ...existing, deletedAtUtc: now, updatedAtUtc: now };
+    const linkedPending = (
+      await db.cardStatementAdjustments.where('sourceAdjustmentId').equals(id).toArray()
+    ).filter((a) => !a.deletedAtUtc && a.status === 'pending');
+
+    await db.transaction('rw', [db.cardStatementAdjustments, db.syncOutbox], async () => {
+      await db.cardStatementAdjustments.put(deleted);
+      await this.enqueueMutation('cardStatementAdjustment', id, 'delete', deleted);
+      for (const linked of linkedPending) {
+        const delLinked: CardStatementAdjustment = {
+          ...linked,
+          deletedAtUtc: now,
+          updatedAtUtc: now,
+        };
+        await db.cardStatementAdjustments.put(delLinked);
+        await this.enqueueMutation('cardStatementAdjustment', delLinked.id, 'delete', delLinked);
+      }
+    });
+  }
+
+  async deferFixedToNextStatement(
+    fixedExpenseId: string,
+    year: number,
+    month: number,
+  ): Promise<FixedEntry> {
+    return this.saveFixedEntry({
+      fixedExpenseId,
+      year,
+      month,
+      status: 'deferred',
+      amountMinorUnits: null,
+      linkedTransactionId: null,
+    });
+  }
+
+  async undoDeferFixed(fixedExpenseId: string, year: number, month: number): Promise<void> {
+    const existing = (
+      await db.fixedEntries.where('fixedExpenseId').equals(fixedExpenseId).toArray()
+    ).find((e) => !e.deletedAtUtc && e.year === year && e.month === month);
+    if (!existing || existing.status !== 'deferred') return;
+    const now = new Date().toISOString();
+    const deleted: FixedEntry = { ...existing, deletedAtUtc: now, updatedAtUtc: now };
+    await db.transaction('rw', [db.fixedEntries, db.syncOutbox], async () => {
+      await db.fixedEntries.put(deleted);
+      await this.enqueueMutation('fixedEntry', deleted.id, 'delete', deleted);
+    });
+  }
+
+  async deferCardInstallmentToNextMonth(installmentId: string): Promise<void> {
+    const inst = await db.cardInstallments.get(installmentId);
+    if (!inst || inst.deletedAtUtc || inst.status === 'paid') return;
+    const purchase = await db.cardPurchases.get(inst.purchaseId);
+    if (!purchase || purchase.deletedAtUtc) return;
+
+    const allInsts = (
+      await db.cardInstallments.where('purchaseId').equals(purchase.id).toArray()
+    )
+      .filter((i) => !i.deletedAtUtc)
+      .sort((a, b) => a.installmentNumber - b.installmentNumber);
+
+    const now = new Date().toISOString();
+    const hasAnyPaid = allInsts.some((i) => i.status === 'paid');
+    const shiftWholePurchase = inst.installmentNumber === 1 && !hasAnyPaid;
+
+    const updatedPurchase: CardPurchase | null = shiftWholePurchase
+      ? {
+          ...purchase,
+          ...(() => {
+            const next = addMonths(purchase.firstStatementYear, purchase.firstStatementMonth, 1);
+            return { firstStatementYear: next.year, firstStatementMonth: next.month };
+          })(),
+          updatedAtUtc: now,
+        }
+      : null;
+
+    const updatedInstallments: CardInstallment[] = allInsts
+      .filter((i) => i.installmentNumber >= inst.installmentNumber && i.status === 'pending')
+      .map((i) => {
+        const next = addMonths(i.statementYear, i.statementMonth, 1);
+        return {
+          ...i,
+          statementYear: next.year,
+          statementMonth: next.month,
+          updatedAtUtc: now,
+        };
+      });
+
+    await db.transaction(
+      'rw',
+      [db.cardPurchases, db.cardInstallments, db.syncOutbox],
+      async () => {
+        if (updatedPurchase) {
+          await db.cardPurchases.put(updatedPurchase);
+          await this.enqueueMutation('cardPurchase', updatedPurchase.id, 'upsert', updatedPurchase);
+        }
+        for (const u of updatedInstallments) {
+          await db.cardInstallments.put(u);
+          await this.enqueueMutation('cardInstallment', u.id, 'upsert', u);
+        }
+      },
+    );
+  }
+
   async payCardStatement(
     input: PayCardStatementInput,
   ): Promise<{ arsTransaction: Transaction | null; usdTransaction: Transaction | null }> {
@@ -974,6 +1219,8 @@ export class FinanceStoreService {
 
     const now = new Date().toISOString();
     const monthLabel = formatMonthLabel(input.year, input.month);
+    const shortLabel = formatShortMonthYear(input.year, input.month);
+    const nextYm = addMonths(input.year, input.month, 1);
     const cardCat =
       this.activeCategories().find((c) => c.name.toLowerCase().includes('tarjeta')) ?? null;
 
@@ -987,21 +1234,85 @@ export class FinanceStoreService {
       this.activeFixedEntries(),
       input.usdPesifiedRate || this.effectiveDollarRate().sell,
       true,
+      this.activeCardStatementAdjustments(),
     );
+
+    const excludedInstSet = new Set(input.excludedInstallmentIds ?? []);
+    const excludedFixedSet = new Set(input.excludedFixedExpenseIds ?? []);
+
+    const allPendingInstallments = stmt.installments.filter(
+      (l) => l.installment.status === 'pending',
+    );
+    const includedInstallments = allPendingInstallments.filter(
+      (l) => !excludedInstSet.has(l.installment.id),
+    );
+    const excludedInstallments = allPendingInstallments.filter((l) =>
+      excludedInstSet.has(l.installment.id),
+    );
+
+    const allPendingFixedLines = stmt.fixedItems.filter((l) => l.status === 'pending');
+    const includedFixedLines = allPendingFixedLines.filter(
+      (l) => !excludedFixedSet.has(l.fixed.id),
+    );
+    const excludedFixedLines = allPendingFixedLines.filter((l) =>
+      excludedFixedSet.has(l.fixed.id),
+    );
+
+    const pendingAdjustments = stmt.adjustments.filter((a) => a.status === 'pending');
+    const existingPendingTaxAdjs = pendingAdjustments.filter(
+      (a) => a.kind === 'tax' && a.currency === 'ARS',
+    );
+    const existingPendingOtherAdjs = pendingAdjustments.filter(
+      (a) => !(a.kind === 'tax' && a.currency === 'ARS'),
+    );
+    const existingOtherArsDelta = existingPendingOtherAdjs
+      .filter((a) => a.currency === 'ARS')
+      .reduce((sum, a) => sum + a.amountMinorUnits, 0);
+
+    const bankTaxes = Math.max(0, Math.round(input.bankTaxesArsMinorUnits));
+    const usdRefundableTax = Math.max(0, Math.round(input.usdRefundableTaxArsMinorUnits ?? 0));
+    const extraCredit = Math.max(0, Math.round(input.extraCreditArsMinorUnits ?? 0));
+    const minorUntracked = Math.round(input.minorUntrackedArsMinorUnits ?? 0);
 
     const pesifiedUsdArs =
       input.usdPaymentMode === 'pesified' && input.usdAmountMinorUnits > 0
         ? pesifyUsdMinorUnits(input.usdAmountMinorUnits, input.usdPesifiedRate)
         : 0;
 
-    const totalArsOut =
+    const netArsBeforeClamp =
       Math.max(0, Math.round(input.arsAmountMinorUnits)) +
-      Math.max(0, Math.round(input.bankTaxesArsMinorUnits)) +
+      existingOtherArsDelta +
+      bankTaxes +
+      usdRefundableTax -
+      extraCredit +
+      minorUntracked +
       pesifiedUsdArs;
 
+    const totalArsOut = Math.max(0, netArsBeforeClamp);
+    const leftoverCreditArs = netArsBeforeClamp < 0 ? netArsBeforeClamp : 0;
+
+    const fmtArsNote = (minor: number) =>
+      `$ ${(Math.abs(minor) / 100).toLocaleString('es-AR', { minimumFractionDigits: minor % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
+
     const noteParts: string[] = [];
-    if (input.bankTaxesArsMinorUnits > 0) {
-      noteParts.push(`Incluye impuestos/sellos: $ ${(input.bankTaxesArsMinorUnits / 100).toLocaleString('es-AR')}`);
+    if (bankTaxes > 0) {
+      noteParts.push(`Impuestos/sellos: ${fmtArsNote(bankTaxes)}`);
+    }
+    if (usdRefundableTax > 0) {
+      noteParts.push(`Impuesto USD a recuperar: ${fmtArsNote(usdRefundableTax)}`);
+    }
+    if (existingOtherArsDelta !== 0) {
+      noteParts.push(
+        `Ajustes/reintegros previos: ${existingOtherArsDelta < 0 ? '-' : '+'}${fmtArsNote(existingOtherArsDelta)}`,
+      );
+    }
+    if (extraCredit > 0) {
+      const label = input.extraCreditDescription?.trim() || 'Reintegro';
+      noteParts.push(`${label}: -${fmtArsNote(extraCredit)}`);
+    }
+    if (minorUntracked !== 0) {
+      const label = input.minorUntrackedDescription?.trim() || 'Gastos menores';
+      noteParts.push(`${label}: ${minorUntracked > 0 ? '+' : '-'}${fmtArsNote(minorUntracked)}`);
     }
     if (input.usdPaymentMode === 'pesified' && input.usdAmountMinorUnits > 0) {
       noteParts.push(
@@ -1065,12 +1376,206 @@ export class FinanceStoreService {
       };
     }
 
-    const pendingInstallments = stmt.installments.filter((l) => l.installment.status === 'pending');
-    const pendingFixedLines = stmt.fixedItems.filter((l) => l.status === 'pending');
+    // Preparar ajustes a guardar / liquidar / crear en el próximo mes
+    const adjustmentsToUpsert: CardStatementAdjustment[] = [];
+    const adjustmentsToDelete: CardStatementAdjustment[] = [];
+
+    // 1) Impuesto/sellos ARS definitivo del resumen
+    if (bankTaxes > 0) {
+      const primaryTax = existingPendingTaxAdjs[0];
+      adjustmentsToUpsert.push({
+        id: primaryTax?.id ?? generateId(),
+        userId: LOCAL_USER_ID,
+        creditCardId: card.id,
+        statementYear: input.year,
+        statementMonth: input.month,
+        kind: 'tax',
+        description: primaryTax?.description || 'Impuestos / Sellos',
+        currency: 'ARS',
+        amountMinorUnits: bankTaxes,
+        status: 'paid',
+        paymentTransactionId: arsTx?.id ?? null,
+        sourceAdjustmentId: primaryTax?.sourceAdjustmentId ?? null,
+        notes: primaryTax?.notes ?? null,
+        createdAtUtc: primaryTax?.createdAtUtc ?? now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      });
+      for (let i = 1; i < existingPendingTaxAdjs.length; i++) {
+        adjustmentsToDelete.push({
+          ...existingPendingTaxAdjs[i],
+          deletedAtUtc: now,
+          updatedAtUtc: now,
+        });
+      }
+    } else {
+      for (const t of existingPendingTaxAdjs) {
+        adjustmentsToDelete.push({ ...t, deletedAtUtc: now, updatedAtUtc: now });
+      }
+    }
+
+    // 2) Ajustes pendientes pre-cargados (reintegros, gastos menores, etc.) -> marcar pagados
+    for (const adj of existingPendingOtherAdjs) {
+      adjustmentsToUpsert.push({
+        ...adj,
+        status: 'paid',
+        paymentTransactionId:
+          adj.currency === 'USD' ? (usdTx?.id ?? arsTx?.id ?? null) : (arsTx?.id ?? null),
+        updatedAtUtc: now,
+      });
+    }
+
+    // 3) Percepción / impuesto USD pagado en ARS a recuperar al cierre siguiente
+    if (usdRefundableTax > 0) {
+      const usdTaxAdj: CardStatementAdjustment = {
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        creditCardId: card.id,
+        statementYear: input.year,
+        statementMonth: input.month,
+        kind: 'usd_tax_refundable',
+        description: 'Impuesto / Percepción USD (a recuperar)',
+        currency: 'ARS',
+        amountMinorUnits: usdRefundableTax,
+        status: 'paid',
+        paymentTransactionId: arsTx?.id ?? null,
+        sourceAdjustmentId: null,
+        notes: null,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      };
+      adjustmentsToUpsert.push(usdTaxAdj);
+
+      if (input.createNextMonthUsdTaxRefund !== false) {
+        adjustmentsToUpsert.push({
+          id: generateId(),
+          userId: LOCAL_USER_ID,
+          creditCardId: card.id,
+          statementYear: nextYm.year,
+          statementMonth: nextYm.month,
+          kind: 'credit',
+          description: `Reintegro impuesto USD (${shortLabel})`,
+          currency: 'ARS',
+          amountMinorUnits: -usdRefundableTax,
+          status: 'pending',
+          paymentTransactionId: null,
+          sourceAdjustmentId: usdTaxAdj.id,
+          notes: 'Generado automáticamente al pagar el resumen anterior',
+          createdAtUtc: now,
+          updatedAtUtc: now,
+          deletedAtUtc: null,
+        });
+      }
+    }
+
+    // 4) Reintegro adicional cargado en el momento del pago
+    if (extraCredit > 0) {
+      adjustmentsToUpsert.push({
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        creditCardId: card.id,
+        statementYear: input.year,
+        statementMonth: input.month,
+        kind: 'credit',
+        description: input.extraCreditDescription?.trim() || 'Reintegro / Crédito',
+        currency: 'ARS',
+        amountMinorUnits: -extraCredit,
+        status: 'paid',
+        paymentTransactionId: arsTx?.id ?? null,
+        sourceAdjustmentId: null,
+        notes: null,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      });
+    }
+
+    // 5) Gastos menores / diferencia sin detallar (ej. peajes)
+    if (minorUntracked !== 0) {
+      adjustmentsToUpsert.push({
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        creditCardId: card.id,
+        statementYear: input.year,
+        statementMonth: input.month,
+        kind: 'minor_untracked',
+        description: input.minorUntrackedDescription?.trim() || 'Gastos menores (peajes / otros)',
+        currency: 'ARS',
+        amountMinorUnits: minorUntracked,
+        status: 'paid',
+        paymentTransactionId: arsTx?.id ?? null,
+        sourceAdjustmentId: null,
+        notes: null,
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      });
+    }
+
+    // 6) Si el saldo a favor superó los consumos ARS, arrastrar remanente al próximo resumen
+    if (leftoverCreditArs < 0) {
+      adjustmentsToUpsert.push({
+        id: generateId(),
+        userId: LOCAL_USER_ID,
+        creditCardId: card.id,
+        statementYear: nextYm.year,
+        statementMonth: nextYm.month,
+        kind: 'credit',
+        description: `Saldo a favor remanente (${shortLabel})`,
+        currency: 'ARS',
+        amountMinorUnits: leftoverCreditArs,
+        status: 'pending',
+        paymentTransactionId: null,
+        sourceAdjustmentId: null,
+        notes: 'Remanente a favor arrastrado al liquidar el resumen anterior',
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        deletedAtUtc: null,
+      });
+    }
+
+    // Preparar diferimiento de cuotas excluidas (pasadas al mes siguiente)
+    const deferredPurchasesMap = new Map<string, CardPurchase>();
+    const deferredInstallmentsMap = new Map<string, CardInstallment>();
+    for (const line of excludedInstallments) {
+      const purchase = line.purchase;
+      const allPurchaseInsts = this.activeCardInstallments()
+        .filter((i) => i.purchaseId === purchase.id)
+        .sort((a, b) => a.installmentNumber - b.installmentNumber);
+      const hasAnyPaid = allPurchaseInsts.some((i) => i.status === 'paid');
+      if (line.installment.installmentNumber === 1 && !hasAnyPaid) {
+        const nextFirst = addMonths(purchase.firstStatementYear, purchase.firstStatementMonth, 1);
+        deferredPurchasesMap.set(purchase.id, {
+          ...purchase,
+          firstStatementYear: nextFirst.year,
+          firstStatementMonth: nextFirst.month,
+          updatedAtUtc: now,
+        });
+      }
+      for (const inst of allPurchaseInsts) {
+        if (inst.installmentNumber >= line.installment.installmentNumber && inst.status === 'pending') {
+          const next = addMonths(inst.statementYear, inst.statementMonth, 1);
+          deferredInstallmentsMap.set(inst.id, {
+            ...inst,
+            statementYear: next.year,
+            statementMonth: next.month,
+            updatedAtUtc: now,
+          });
+        }
+      }
+    }
 
     await db.transaction(
       'rw',
-      [db.transactions, db.cardInstallments, db.fixedEntries, db.syncOutbox],
+      [
+        db.transactions,
+        db.cardPurchases,
+        db.cardInstallments,
+        db.cardStatementAdjustments,
+        db.fixedEntries,
+        db.syncOutbox,
+      ],
       async () => {
         if (arsTx) {
           await db.transactions.put(arsTx);
@@ -1081,7 +1586,7 @@ export class FinanceStoreService {
           await this.enqueueMutation('transaction', usdTx.id, 'upsert', usdTx);
         }
 
-        for (const line of pendingInstallments) {
+        for (const line of includedInstallments) {
           const linkedId =
             line.purchase.currency === 'USD'
               ? (usdTx?.id ?? arsTx?.id ?? null)
@@ -1096,7 +1601,16 @@ export class FinanceStoreService {
           await this.enqueueMutation('cardInstallment', paidInst.id, 'upsert', paidInst);
         }
 
-        for (const line of pendingFixedLines) {
+        for (const p of deferredPurchasesMap.values()) {
+          await db.cardPurchases.put(p);
+          await this.enqueueMutation('cardPurchase', p.id, 'upsert', p);
+        }
+        for (const inst of deferredInstallmentsMap.values()) {
+          await db.cardInstallments.put(inst);
+          await this.enqueueMutation('cardInstallment', inst.id, 'upsert', inst);
+        }
+
+        for (const line of includedFixedLines) {
           const linkedId =
             line.fixed.currency === 'USD'
               ? (usdTx?.id ?? arsTx?.id ?? null)
@@ -1118,6 +1632,33 @@ export class FinanceStoreService {
           };
           await db.fixedEntries.put(entry);
           await this.enqueueMutation('fixedEntry', entry.id, 'upsert', entry);
+        }
+
+        for (const line of excludedFixedLines) {
+          const deferredEntry: FixedEntry = {
+            id: line.entry?.id ?? generateId(),
+            userId: LOCAL_USER_ID,
+            fixedExpenseId: line.fixed.id,
+            year: input.year,
+            month: input.month,
+            status: 'deferred',
+            amountMinorUnits: null,
+            linkedTransactionId: null,
+            createdAtUtc: line.entry?.createdAtUtc ?? now,
+            updatedAtUtc: now,
+            deletedAtUtc: null,
+          };
+          await db.fixedEntries.put(deferredEntry);
+          await this.enqueueMutation('fixedEntry', deferredEntry.id, 'upsert', deferredEntry);
+        }
+
+        for (const adj of adjustmentsToUpsert) {
+          await db.cardStatementAdjustments.put(adj);
+          await this.enqueueMutation('cardStatementAdjustment', adj.id, 'upsert', adj);
+        }
+        for (const del of adjustmentsToDelete) {
+          await db.cardStatementAdjustments.put(del);
+          await this.enqueueMutation('cardStatementAdjustment', del.id, 'delete', del);
         }
       },
     );
@@ -1481,7 +2022,7 @@ export class FinanceStoreService {
 
   async exportBackupJson(): Promise<string> {
     const payload: BackupPayload = {
-      version: 3,
+      version: 4,
       exportedAtUtc: new Date().toISOString(),
       origins: await db.origins.toArray(),
       categories: await db.categories.toArray(),
@@ -1490,6 +2031,7 @@ export class FinanceStoreService {
       reconciliations: await db.reconciliations.toArray(),
       cardPurchases: await db.cardPurchases.toArray(),
       cardInstallments: await db.cardInstallments.toArray(),
+      cardStatementAdjustments: await db.cardStatementAdjustments.toArray(),
       fixedGroups: await db.fixedGroups.toArray(),
       fixedExpenses: await db.fixedExpenses.toArray(),
       fixedEntries: await db.fixedEntries.toArray(),
@@ -1504,7 +2046,7 @@ export class FinanceStoreService {
     const parsed = JSON.parse(rawJson) as BackupPayload;
     if (
       !parsed ||
-      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) ||
+      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3 && parsed.version !== 4) ||
       !Array.isArray(parsed.transactions)
     ) {
       throw new Error('Formato de backup JSON inválido.');
@@ -1520,6 +2062,7 @@ export class FinanceStoreService {
         db.reconciliations,
         db.cardPurchases,
         db.cardInstallments,
+        db.cardStatementAdjustments,
         db.fixedGroups,
         db.fixedExpenses,
         db.fixedEntries,
@@ -1578,6 +2121,12 @@ export class FinanceStoreService {
           await db.reimbursementLinks.clear();
           if (parsed.reimbursementLinks?.length) {
             await db.reimbursementLinks.bulkPut(parsed.reimbursementLinks);
+          }
+        }
+        if (parsed.version >= 4) {
+          await db.cardStatementAdjustments.clear();
+          if (parsed.cardStatementAdjustments?.length) {
+            await db.cardStatementAdjustments.bulkPut(parsed.cardStatementAdjustments);
           }
         }
         if (parsed.preferences) {

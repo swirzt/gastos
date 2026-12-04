@@ -3,6 +3,7 @@ import {
   type AppPreferences,
   type CardInstallment,
   type CardPurchase,
+  type CardStatementAdjustment,
   type Category,
   type CreditCard,
   type ExchangeRateEntry,
@@ -29,6 +30,7 @@ export class GastosLocalDb extends Dexie {
   reconciliations!: Table<Reconciliation, string>;
   cardPurchases!: Table<CardPurchase, string>;
   cardInstallments!: Table<CardInstallment, string>;
+  cardStatementAdjustments!: Table<CardStatementAdjustment, string>;
   fixedGroups!: Table<FixedGroup, string>;
   fixedExpenses!: Table<FixedExpense, string>;
   fixedEntries!: Table<FixedEntry, string>;
@@ -79,6 +81,29 @@ export class GastosLocalDb extends Dexie {
         'id, userId, creditCardId, categoryId, currency, firstStatementYear, firstStatementMonth, updatedAtUtc',
       cardInstallments:
         'id, userId, purchaseId, [statementYear+statementMonth], status, paymentTransactionId, updatedAtUtc',
+      fixedGroups: 'id, userId, sortOrder, updatedAtUtc',
+      fixedExpenses: 'id, userId, groupId, frequency, paymentMode, creditCardId, active, updatedAtUtc',
+      fixedEntries: 'id, userId, fixedExpenseId, [year+month], status, linkedTransactionId, updatedAtUtc',
+      expenseGroups: 'id, userId, date, status, updatedAtUtc',
+      reimbursementLinks:
+        'id, userId, reimbursementTransactionId, targetTransactionId, targetCardInstallmentId, targetGroupId, updatedAtUtc',
+      exchangeRates: 'rateType, expiresAtUtc',
+      preferences: 'id',
+      syncOutbox: '++id, clientMutationId, entityType, entityId, createdAtUtc',
+    });
+
+    this.version(4).stores({
+      origins: 'id, userId, kind, archived, sortOrder, updatedAtUtc',
+      categories: 'id, userId, defaultFlow, archived, sortOrder, updatedAtUtc',
+      creditCards: 'id, userId, archived, updatedAtUtc',
+      transactions: 'id, userId, date, type, currency, categoryId, originId, groupId, updatedAtUtc',
+      reconciliations: 'id, userId, date, isMonthClose, updatedAtUtc',
+      cardPurchases:
+        'id, userId, creditCardId, categoryId, currency, firstStatementYear, firstStatementMonth, updatedAtUtc',
+      cardInstallments:
+        'id, userId, purchaseId, [statementYear+statementMonth], status, paymentTransactionId, updatedAtUtc',
+      cardStatementAdjustments:
+        'id, userId, creditCardId, [statementYear+statementMonth], status, paymentTransactionId, sourceAdjustmentId, updatedAtUtc',
       fixedGroups: 'id, userId, sortOrder, updatedAtUtc',
       fixedExpenses: 'id, userId, groupId, frequency, paymentMode, creditCardId, active, updatedAtUtc',
       fixedEntries: 'id, userId, fixedExpenseId, [year+month], status, linkedTransactionId, updatedAtUtc',
@@ -189,8 +214,8 @@ export async function ensureSeeded(): Promise<void> {
   ];
 
   const defaultCards: CreditCard[] = [
-    { id: generateId(), userId: LOCAL_USER_ID, name: 'Tarjeta MercadoPago', color: '#2E5288', closingDay: 5, dueDay: 10, supportsArs: true, supportsUsd: true, archived: false, createdAtUtc: now, updatedAtUtc: now, deletedAtUtc: null },
-    { id: generateId(), userId: LOCAL_USER_ID, name: 'Tarjeta BBVA', color: '#9E4735', closingDay: 28, dueDay: 7, supportsArs: true, supportsUsd: true, archived: false, createdAtUtc: now, updatedAtUtc: now, deletedAtUtc: null },
+    { id: generateId(), userId: LOCAL_USER_ID, name: 'Tarjeta MercadoPago', color: '#2E5288', closingDay: 5, dueDay: 10, arsTaxRatePct: 1, supportsArs: true, supportsUsd: true, archived: false, createdAtUtc: now, updatedAtUtc: now, deletedAtUtc: null },
+    { id: generateId(), userId: LOCAL_USER_ID, name: 'Tarjeta BBVA', color: '#9E4735', closingDay: 28, dueDay: 7, arsTaxRatePct: 1, supportsArs: true, supportsUsd: true, archived: false, createdAtUtc: now, updatedAtUtc: now, deletedAtUtc: null },
   ];
 
   const mpOrigin = defaultOrigins.find((o) => o.name === 'MercadoPago');
@@ -221,7 +246,7 @@ export async function ensureSeeded(): Promise<void> {
  * Re-apunta cualquier foreign key al registro canónico y limpia los duplicados.
  */
 export async function deduplicateLocalCatalogs(enqueueRemoteDeletes = true): Promise<number> {
-  const [origins, categories, creditCards, fixedGroups, transactions, reconciliations, cardPurchases, fixedExpenses, prefs] =
+  const [origins, categories, creditCards, fixedGroups, transactions, reconciliations, cardPurchases, cardStatementAdjustments, fixedExpenses, prefs] =
     await Promise.all([
       db.origins.toArray(),
       db.categories.toArray(),
@@ -230,6 +255,7 @@ export async function deduplicateLocalCatalogs(enqueueRemoteDeletes = true): Pro
       db.transactions.toArray(),
       db.reconciliations.toArray(),
       db.cardPurchases.toArray(),
+      db.cardStatementAdjustments.toArray(),
       db.fixedExpenses.toArray(),
       db.preferences.get('singleton'),
     ]);
@@ -238,6 +264,7 @@ export async function deduplicateLocalCatalogs(enqueueRemoteDeletes = true): Pro
     transactions,
     reconciliations,
     cardPurchases,
+    cardStatementAdjustments,
     fixedExpenses,
   });
 
@@ -278,6 +305,7 @@ export async function deduplicateLocalCatalogs(enqueueRemoteDeletes = true): Pro
       db.transactions,
       db.reconciliations,
       db.cardPurchases,
+      db.cardStatementAdjustments,
       db.fixedExpenses,
       db.preferences,
       db.syncOutbox,
@@ -326,7 +354,7 @@ export async function deduplicateLocalCatalogs(enqueueRemoteDeletes = true): Pro
         }
       }
 
-      // 3. Re-apuntar compras en tarjeta
+      // 3. Re-apuntar compras en tarjeta y ajustes de resumen
       for (const p of cardPurchases) {
         if (p.deletedAtUtc) continue;
         const nextCard = cardPlan.remap.get(p.creditCardId) ?? p.creditCardId;
@@ -335,6 +363,15 @@ export async function deduplicateLocalCatalogs(enqueueRemoteDeletes = true): Pro
           const updated = { ...p, creditCardId: nextCard, categoryId: nextCat, updatedAtUtc: now };
           await db.cardPurchases.put(updated);
           queue('cardPurchase', updated.id, 'upsert', updated);
+        }
+      }
+      for (const adj of cardStatementAdjustments) {
+        if (adj.deletedAtUtc) continue;
+        const nextCard = cardPlan.remap.get(adj.creditCardId) ?? adj.creditCardId;
+        if (nextCard !== adj.creditCardId) {
+          const updated = { ...adj, creditCardId: nextCard, updatedAtUtc: now };
+          await db.cardStatementAdjustments.put(updated);
+          queue('cardStatementAdjustment', updated.id, 'upsert', updated);
         }
       }
 

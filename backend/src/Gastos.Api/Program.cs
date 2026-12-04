@@ -93,6 +93,34 @@ if (builder.Configuration.GetValue("Database:AutoEnsureCreated", true))
         {
             await db.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "CreditCards" ADD COLUMN IF NOT EXISTS "StatementDateOverridesJson" text;""");
+            await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "CreditCards" ADD COLUMN IF NOT EXISTS "ArsTaxRatePct" numeric(6,3);""");
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TABLE IF NOT EXISTS "CardStatementAdjustments" (
+                    "Id" uuid NOT NULL PRIMARY KEY,
+                    "CreditCardId" uuid NOT NULL REFERENCES "CreditCards"("Id") ON DELETE RESTRICT,
+                    "StatementYear" integer NOT NULL,
+                    "StatementMonth" integer NOT NULL,
+                    "Kind" integer NOT NULL,
+                    "Description" character varying(200) NOT NULL,
+                    "Currency" integer NOT NULL,
+                    "AmountMinorUnits" bigint NOT NULL,
+                    "Status" integer NOT NULL,
+                    "PaymentTransactionId" uuid NULL REFERENCES "Transactions"("Id") ON DELETE SET NULL,
+                    "SourceAdjustmentId" uuid NULL,
+                    "Notes" character varying(1000) NULL,
+                    "UserId" uuid NOT NULL,
+                    "CreatedAtUtc" timestamp with time zone NOT NULL,
+                    "UpdatedAtUtc" timestamp with time zone NOT NULL,
+                    "DeletedAtUtc" timestamp with time zone NULL
+                );
+                """);
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE INDEX IF NOT EXISTS "IX_CardStatementAdjustments_UserId_CreditCardId_StatementYear_StatementMonth"
+                    ON "CardStatementAdjustments" ("UserId", "CreditCardId", "StatementYear", "StatementMonth");
+                """);
         }
     }
     catch (Exception ex)

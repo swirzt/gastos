@@ -1,9 +1,12 @@
 import {
   type CardInstallment,
   type CardPurchase,
+  type CardStatementAdjustment,
   type CreditCard,
   type FixedEntry,
   type FixedExpense,
+  formatShortMonthYear,
+  getCardArsTaxRatePct,
   getCardDatesForMonth,
 } from '../models/finance.models';
 
@@ -48,8 +51,10 @@ export interface StatementFixedLine {
 
 export interface SkippedStatementFixedLine {
   fixed: FixedExpense;
-  chargeDay: number;
+  chargeDay: number | null;
   nextStatement: YearMonth;
+  reason: 'closing_window' | 'deferred';
+  entry: FixedEntry | null;
 }
 
 export interface CardStatementSummary {
@@ -59,8 +64,19 @@ export interface CardStatementSummary {
   billingWindow: StatementBillingWindow;
   installments: StatementInstallmentLine[];
   fixedItems: StatementFixedLine[];
-  /** Fijos con débito en esta tarjeta cuyo día de cobro quedó fuera del cierre de este resumen (pasan al siguiente). */
+  /** Fijos con débito en esta tarjeta que quedaron fuera de este resumen (por cierre o diferidos manualmente). */
   skippedFixedItems: SkippedStatementFixedLine[];
+  /** Ajustes registrados explícitamente en este resumen (sellos, percepción USD, reintegros, gastos menores). */
+  adjustments: CardStatementAdjustment[];
+  /** Consumos ARS pendientes (cuotas + fijos TC, antes de impuestos y ajustes). */
+  pendingConsumptionsArs: number;
+  /** Suma con signo de ajustes pendientes en ARS. */
+  pendingAdjustmentsArs: number;
+  /** Impuesto ARS estimado automáticamente (ej. 1%) cuando todavía no se registró un impuesto real. */
+  estimatedArsTaxMinorUnits: number;
+  /** Alícuota configurada en la tarjeta (%). */
+  arsTaxRatePct: number;
+  hasExplicitTaxAdjustment: boolean;
   pendingArs: number;
   pendingUsd: number;
   paidArs: number;
@@ -270,9 +286,39 @@ export function pesifyUsdMinorUnits(usdMinorUnits: number, sellRate: number): nu
 }
 
 /**
+ * Devuelve los meses inmediatamente anteriores en los que un gasto fijo fue diferido manualmente
+ * (`status === 'deferred'`) porque no entró en el cierre de la tarjeta y se arrastra a este mes.
+ */
+export function getDeferredFixedCarryoverMonths(
+  fixedExpenseId: string,
+  year: number,
+  month: number,
+  entries: FixedEntry[],
+): YearMonth[] {
+  const deferredKeys = new Set<string>();
+  for (const e of entries) {
+    if (!e.deletedAtUtc && e.fixedExpenseId === fixedExpenseId && e.status === 'deferred') {
+      deferredKeys.add(yearMonthKey(e.year, e.month));
+    }
+  }
+  if (deferredKeys.size === 0) return [];
+
+  const carried: YearMonth[] = [];
+  for (let back = 1; back <= 3; back++) {
+    const prev = addMonths(year, month, -back);
+    if (deferredKeys.has(yearMonthKey(prev.year, prev.month))) {
+      carried.push(prev);
+    } else {
+      break;
+    }
+  }
+  return carried.reverse();
+}
+
+/**
  * Obtiene el último monto unitario conocido de un gasto fijo (para prellenar el mes actual o proyectar).
  * Busca la entrada más reciente (anterior o igual al mes objetivo) que tenga monto, o usa defaultAmountMinorUnits.
- * Si se pasa `card` y el fijo tiene día de cobro en tarjeta, normaliza meses donde cayeron 2 cobros al monto unitario.
+ * Si se pasa `card` y el fijo es de tarjeta, normaliza meses donde cayeron 2+ cobros (por cierre o diferimiento) al monto unitario.
  */
 export function getSuggestedFixedAmount(
   fixed: FixedExpense,
@@ -288,7 +334,8 @@ export function getSuggestedFixedAmount(
         e.fixedExpenseId === fixed.id &&
         e.amountMinorUnits != null &&
         e.amountMinorUnits > 0 &&
-        e.status !== 'na',
+        e.status !== 'na' &&
+        e.status !== 'deferred',
     )
     .filter((e) => {
       if (beforeYear == null || beforeMonth == null) return true;
@@ -298,21 +345,21 @@ export function getSuggestedFixedAmount(
 
   if (matching.length > 0 && matching[0].amountMinorUnits != null) {
     const latest = matching[0];
-    if (
-      card &&
-      fixed.paymentMode === 'credit_card' &&
-      fixed.dueDay != null &&
-      fixed.dueDay >= 1 &&
-      fixed.dueDay <= 31
-    ) {
-      const latestCharges = getFixedChargeDatesInStatement(
-        card,
+    if (fixed.paymentMode === 'credit_card') {
+      const hasChargeDay =
+        card != null && fixed.dueDay != null && fixed.dueDay >= 1 && fixed.dueDay <= 31;
+      const windowCharges = hasChargeDay
+        ? getFixedChargeDatesInStatement(card!, latest.year, latest.month, fixed.dueDay!).length
+        : 1;
+      const deferredCarry = getDeferredFixedCarryoverMonths(
+        fixed.id,
         latest.year,
         latest.month,
-        fixed.dueDay,
+        entries,
       ).length;
-      if (latestCharges > 1) {
-        return Math.round(latest.amountMinorUnits! / latestCharges);
+      const totalCharges = windowCharges + deferredCarry;
+      if (totalCharges > 1) {
+        return Math.round(latest.amountMinorUnits! / totalCharges);
       }
     }
     return latest.amountMinorUnits!;
@@ -320,9 +367,17 @@ export function getSuggestedFixedAmount(
   return fixed.defaultAmountMinorUnits ?? 0;
 }
 
+const ADJUSTMENT_KIND_ORDER: Record<CardStatementAdjustment['kind'], number> = {
+  tax: 1,
+  usd_tax_refundable: 2,
+  minor_untracked: 3,
+  credit: 4,
+};
+
 /**
  * Calcula el resumen completo de una tarjeta para un (año, mes) determinado,
- * combinando cuotas de CardInstallment + gastos fijos mensuales con débito en tarjeta.
+ * combinando cuotas de CardInstallment + gastos fijos mensuales con débito en tarjeta +
+ * ajustes del resumen (sellos, percepción USD, reintegros, gastos menores) + impuesto ARS estimado.
  */
 export function computeCardStatement(
   card: CreditCard,
@@ -334,6 +389,7 @@ export function computeCardStatement(
   fixedEntries: FixedEntry[],
   dollarRate: number,
   includeRecurringFixed = true,
+  adjustments: CardStatementAdjustment[] = [],
 ): CardStatementSummary {
   const purchaseMap = new Map<string, CardPurchase>();
   for (const p of purchases) {
@@ -374,6 +430,16 @@ export function computeCardStatement(
 
       const entry = entryByFixedId.get(fixed.id) ?? null;
       if (entry?.status === 'na') continue;
+      if (entry?.status === 'deferred') {
+        skippedFixedItems.push({
+          fixed,
+          chargeDay: fixed.dueDay ?? null,
+          nextStatement: addMonths(year, month, 1),
+          reason: 'deferred',
+          entry,
+        });
+        continue;
+      }
       // Si el fijo fue dado de baja y no tiene entrada registrada en este mes, no ensuciar el resumen.
       if (!fixed.active && !entry) continue;
 
@@ -381,8 +447,13 @@ export function computeCardStatement(
       const chargesInWindow = hasChargeDay
         ? getFixedChargeDatesInStatement(card, year, month, fixed.dueDay!)
         : [];
-      const chargeCount = hasChargeDay ? chargesInWindow.length : 1;
-      const chargeDateLabels = chargesInWindow.map((c) => c.shortLabel);
+      const deferredCarry = getDeferredFixedCarryoverMonths(fixed.id, year, month, fixedEntries);
+      const baseChargeCount = hasChargeDay ? chargesInWindow.length : 1;
+      const chargeCount = baseChargeCount + deferredCarry.length;
+      const chargeDateLabels = [
+        ...chargesInWindow.map((c) => c.shortLabel),
+        ...deferredCarry.map((d) => `dif. ${formatShortMonthYear(d.year, d.month)}`),
+      ];
 
       if (hasChargeDay && chargeCount === 0 && !entry) {
         let nextStatement = addMonths(year, month, 1);
@@ -397,6 +468,8 @@ export function computeCardStatement(
           fixed,
           chargeDay: fixed.dueDay!,
           nextStatement,
+          reason: 'closing_window',
+          entry: null,
         });
         continue;
       }
@@ -421,9 +494,23 @@ export function computeCardStatement(
     skippedFixedItems.sort((a, b) => a.fixed.name.localeCompare(b.fixed.name));
   }
 
-  let pendingArs = 0;
+  const statementAdjustments = adjustments
+    .filter(
+      (a) =>
+        !a.deletedAtUtc &&
+        a.creditCardId === card.id &&
+        a.statementYear === year &&
+        a.statementMonth === month,
+    )
+    .sort(
+      (a, b) =>
+        ADJUSTMENT_KIND_ORDER[a.kind] - ADJUSTMENT_KIND_ORDER[b.kind] ||
+        a.description.localeCompare(b.description),
+    );
+
+  let pendingConsumptionsArs = 0;
   let pendingUsd = 0;
-  let paidArs = 0;
+  let paidConsumptionsArs = 0;
   let paidUsd = 0;
   let pendingCount = 0;
 
@@ -432,11 +519,11 @@ export function computeCardStatement(
     const amt = line.installment.amountMinorUnits;
     if (line.installment.status === 'paid') {
       if (isUsd) paidUsd += amt;
-      else paidArs += amt;
+      else paidConsumptionsArs += amt;
     } else {
       pendingCount++;
       if (isUsd) pendingUsd += amt;
-      else pendingArs += amt;
+      else pendingConsumptionsArs += amt;
     }
   }
 
@@ -445,20 +532,46 @@ export function computeCardStatement(
     const amt = line.effectiveAmountMinorUnits;
     if (line.status === 'paid') {
       if (isUsd) paidUsd += amt;
-      else paidArs += amt;
+      else paidConsumptionsArs += amt;
     } else {
       pendingCount++;
       if (isUsd) pendingUsd += amt;
-      else pendingArs += amt;
+      else pendingConsumptionsArs += amt;
     }
   }
 
+  let pendingAdjustmentsArs = 0;
+  let paidAdjustmentsArs = 0;
+  let hasExplicitTaxAdjustment = false;
+
+  for (const adj of statementAdjustments) {
+    if (adj.kind === 'tax') hasExplicitTaxAdjustment = true;
+    const isUsd = adj.currency === 'USD';
+    if (adj.status === 'paid') {
+      if (isUsd) paidUsd += adj.amountMinorUnits;
+      else paidAdjustmentsArs += adj.amountMinorUnits;
+    } else {
+      pendingCount++;
+      if (isUsd) pendingUsd += adj.amountMinorUnits;
+      else pendingAdjustmentsArs += adj.amountMinorUnits;
+    }
+  }
+
+  const arsTaxRatePct = getCardArsTaxRatePct(card);
+  const estimatedArsTaxMinorUnits =
+    !hasExplicitTaxAdjustment && pendingConsumptionsArs > 0 && arsTaxRatePct > 0
+      ? Math.round((pendingConsumptionsArs * arsTaxRatePct) / 100)
+      : 0;
+
+  const pendingArs = pendingConsumptionsArs + pendingAdjustmentsArs + estimatedArsTaxMinorUnits;
+  const paidArs = paidConsumptionsArs + paidAdjustmentsArs;
   const totalArs = pendingArs + paidArs;
   const totalUsd = pendingUsd + paidUsd;
   const safeRate = dollarRate > 0 ? dollarRate : 0;
   const pendingPesifiedArs = pendingArs + pesifyUsdMinorUnits(pendingUsd, safeRate);
   const totalPesifiedArs = totalArs + pesifyUsdMinorUnits(totalUsd, safeRate);
-  const hasItems = installmentLines.length > 0 || fixedLines.length > 0;
+  const hasItems =
+    installmentLines.length > 0 || fixedLines.length > 0 || statementAdjustments.length > 0;
   const isFullyPaid = hasItems && pendingCount === 0;
 
   return {
@@ -469,6 +582,12 @@ export function computeCardStatement(
     installments: installmentLines,
     fixedItems: fixedLines,
     skippedFixedItems,
+    adjustments: statementAdjustments,
+    pendingConsumptionsArs,
+    pendingAdjustmentsArs,
+    estimatedArsTaxMinorUnits,
+    arsTaxRatePct,
+    hasExplicitTaxAdjustment,
     pendingArs,
     pendingUsd,
     paidArs,
@@ -486,7 +605,8 @@ export function computeCardStatement(
 
 /**
  * Genera la tabla de proyección futura mes a mes (estilo Deudas Tarjeta.xlsx)
- * con soporte de cotización override por mes (key 'YYYY-MM') y toggle de fijos recurrentes.
+ * con soporte de cotización override por mes (key 'YYYY-MM'), toggle de fijos recurrentes
+ * y ajustes de resumen (sellos estimados/reales, reintegros esperados, etc.).
  */
 export function computeMonthlyProjection(
   cards: CreditCard[],
@@ -500,6 +620,7 @@ export function computeMonthlyProjection(
   defaultDollarRate: number,
   monthRateOverrides: Record<string, number> = {},
   includeRecurringFixed = true,
+  adjustments: CardStatementAdjustment[] = [],
 ): MonthlyProjectionRow[] {
   const rows: MonthlyProjectionRow[] = [];
 
@@ -528,6 +649,7 @@ export function computeMonthlyProjection(
         fixedEntries,
         rateUsed,
         includeRecurringFixed,
+        adjustments,
       );
       totalArs += stmt.totalArs;
       totalUsd += stmt.totalUsd;

@@ -27,6 +27,7 @@ public class GastosDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
     public DbSet<CreditCard> CreditCards => Set<CreditCard>();
     public DbSet<CardPurchase> CardPurchases => Set<CardPurchase>();
     public DbSet<CardInstallment> CardInstallments => Set<CardInstallment>();
+    public DbSet<CardStatementAdjustment> CardStatementAdjustments => Set<CardStatementAdjustment>();
     public DbSet<FixedGroup> FixedGroups => Set<FixedGroup>();
     public DbSet<FixedExpense> FixedExpenses => Set<FixedExpense>();
     public DbSet<FixedEntry> FixedEntries => Set<FixedEntry>();
@@ -104,6 +105,7 @@ public class GastosDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
             e.HasKey(x => x.Id);
             e.Property(x => x.Name).HasMaxLength(80).IsRequired();
             e.Property(x => x.Color).HasMaxLength(16);
+            e.Property(x => x.ArsTaxRatePct).HasPrecision(6, 3);
             e.HasIndex(x => new { x.UserId, x.UpdatedAtUtc });
         });
 
@@ -122,6 +124,16 @@ public class GastosDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.UserId, x.StatementYear, x.StatementMonth });
             e.HasOne(x => x.Purchase).WithMany(p => p.Installments).HasForeignKey(x => x.PurchaseId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.PaymentTransaction).WithMany().HasForeignKey(x => x.PaymentTransactionId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        builder.Entity<CardStatementAdjustment>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Description).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Notes).HasMaxLength(1000);
+            e.HasIndex(x => new { x.UserId, x.CreditCardId, x.StatementYear, x.StatementMonth });
+            e.HasOne(x => x.CreditCard).WithMany().HasForeignKey(x => x.CreditCardId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.PaymentTransaction).WithMany().HasForeignKey(x => x.PaymentTransactionId).OnDelete(DeleteBehavior.SetNull);
         });
     }
@@ -197,6 +209,7 @@ public class GastosDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
         builder.Entity<CreditCard>().HasQueryFilter(e => _currentUser == null || !_currentUser.UserId.HasValue || e.UserId == _currentUser.UserId.Value);
         builder.Entity<CardPurchase>().HasQueryFilter(e => _currentUser == null || !_currentUser.UserId.HasValue || e.UserId == _currentUser.UserId.Value);
         builder.Entity<CardInstallment>().HasQueryFilter(e => _currentUser == null || !_currentUser.UserId.HasValue || e.UserId == _currentUser.UserId.Value);
+        builder.Entity<CardStatementAdjustment>().HasQueryFilter(e => _currentUser == null || !_currentUser.UserId.HasValue || e.UserId == _currentUser.UserId.Value);
         builder.Entity<FixedGroup>().HasQueryFilter(e => _currentUser == null || !_currentUser.UserId.HasValue || e.UserId == _currentUser.UserId.Value);
         builder.Entity<FixedExpense>().HasQueryFilter(e => _currentUser == null || !_currentUser.UserId.HasValue || e.UserId == _currentUser.UserId.Value);
         builder.Entity<FixedEntry>().HasQueryFilter(e => _currentUser == null || !_currentUser.UserId.HasValue || e.UserId == _currentUser.UserId.Value);

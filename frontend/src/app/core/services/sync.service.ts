@@ -4,6 +4,7 @@ import {
   type BaseEntity,
   type CardInstallment,
   type CardPurchase,
+  type CardStatementAdjustment,
   type Category,
   type CreditCard,
   type ExpenseGroup,
@@ -62,6 +63,7 @@ interface SyncPullResponse {
   fixedEntries: FixedEntry[];
   expenseGroups: ExpenseGroup[];
   reimbursementLinks: ReimbursementLink[];
+  cardStatementAdjustments?: CardStatementAdjustment[];
 }
 
 const DEFAULT_SESSION: SyncSessionState = {
@@ -200,6 +202,7 @@ export class SyncService {
       { type: 'fixedEntry', rows: await db.fixedEntries.toArray() },
       { type: 'reconciliation', rows: await db.reconciliations.toArray() },
       { type: 'reimbursementLink', rows: await db.reimbursementLinks.toArray() },
+      { type: 'cardStatementAdjustment', rows: await db.cardStatementAdjustments.toArray() },
     ];
 
     const now = new Date().toISOString();
@@ -352,6 +355,7 @@ export class SyncService {
         db.reconciliations,
         db.cardPurchases,
         db.cardInstallments,
+        db.cardStatementAdjustments,
         db.fixedGroups,
         db.fixedExpenses,
         db.fixedEntries,
@@ -367,6 +371,7 @@ export class SyncService {
         await mergeTable(db.transactions, pull.transactions);
         await mergeTable(db.cardPurchases, pull.cardPurchases);
         await mergeTable(db.cardInstallments, pull.cardInstallments);
+        await mergeTable(db.cardStatementAdjustments, pull.cardStatementAdjustments);
         await mergeTable(db.fixedExpenses, pull.fixedExpenses);
         await mergeTable(db.fixedEntries, pull.fixedEntries);
         await mergeTable(db.reconciliations, pull.reconciliations);

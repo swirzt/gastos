@@ -64,7 +64,8 @@ public sealed record SyncCreditCardDto(
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
     DateTime? DeletedAtUtc,
-    Dictionary<string, SyncCreditCardStatementDatesDto>? StatementDateOverrides = null);
+    Dictionary<string, SyncCreditCardStatementDatesDto>? StatementDateOverrides = null,
+    decimal? ArsTaxRatePct = null);
 
 public sealed record SyncTransactionDto(
     Guid Id,
@@ -130,6 +131,24 @@ public sealed record SyncCardInstallmentDto(
     long AmountMinorUnits,
     string Status,
     Guid? PaymentTransactionId,
+    DateTime CreatedAtUtc,
+    DateTime UpdatedAtUtc,
+    DateTime? DeletedAtUtc);
+
+public sealed record SyncCardStatementAdjustmentDto(
+    Guid Id,
+    Guid UserId,
+    Guid CreditCardId,
+    int StatementYear,
+    int StatementMonth,
+    string Kind,
+    string Description,
+    string Currency,
+    long AmountMinorUnits,
+    string Status,
+    Guid? PaymentTransactionId,
+    Guid? SourceAdjustmentId,
+    string? Notes,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
     DateTime? DeletedAtUtc);
@@ -214,4 +233,5 @@ public sealed record SyncPullResponse(
     List<SyncFixedExpenseDto> FixedExpenses,
     List<SyncFixedEntryDto> FixedEntries,
     List<SyncExpenseGroupDto> ExpenseGroups,
-    List<SyncReimbursementLinkDto> ReimbursementLinks);
+    List<SyncReimbursementLinkDto> ReimbursementLinks,
+    List<SyncCardStatementAdjustmentDto>? CardStatementAdjustments = null);
