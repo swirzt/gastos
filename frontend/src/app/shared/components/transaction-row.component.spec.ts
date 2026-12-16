@@ -78,20 +78,25 @@ describe('resolveTransactionRowVisual', () => {
 
   const origins = new Map<string, Origin>([
     ['orig-mp', makeOrigin()],
-    ['orig-cash', makeOrigin({ id: 'orig-cash', name: 'Efectivo', kind: 'cash' })],
+    ['orig-cash', makeOrigin({ id: 'orig-cash', name: 'Efectivo', kind: 'cash', color: '#1C5C3A' })],
   ]);
 
-  it('uses category color for categorized expenses while keeping negative amount color', () => {
+  it('returns colored category and origin tags for expenses with negative icon/amount colors', () => {
     const visual = resolveTransactionRowVisual(makeTx(), categories, origins, true);
 
-    expect(visual.accentColor).toBe('#9A5E18');
-    expect(visual.categoryName).toBe('Comida');
-    expect(visual.metaText).toBe('MercadoPago · 2026-12-15');
+    expect(visual.kindLabel).toBeNull();
+    expect(visual.categoryTag).toEqual({ label: 'Comida', color: '#9A5E18' });
+    expect(visual.originTag).toEqual({ label: 'MercadoPago', color: '#23437D' });
+    expect(visual.destinationOriginTag).toBeNull();
+    expect(visual.dateLabel).toBe('2026-12-15');
     expect(visual.iconName).toBe('arrow-up');
+    expect(visual.iconBg).toBe('var(--m3-negative-bg)');
+    expect(visual.iconFg).toBe('var(--m3-negative-fg)');
+    expect(visual.rowStripeColor).toBe('var(--m3-negative-fg)');
     expect(visual.amountColor).toBe('var(--m3-negative-fg)');
   });
 
-  it('uses category color for categorized incomes while keeping positive amount color', () => {
+  it('returns colored category and origin tags for incomes with positive icon/amount colors', () => {
     const visual = resolveTransactionRowVisual(
       makeTx({ type: 'in', categoryId: 'cat-income', description: 'Cobro' }),
       categories,
@@ -99,23 +104,25 @@ describe('resolveTransactionRowVisual', () => {
       false,
     );
 
-    expect(visual.accentColor).toBe('#256D49');
-    expect(visual.categoryName).toBe('Sueldo');
-    expect(visual.metaText).toBe('MercadoPago');
+    expect(visual.categoryTag).toEqual({ label: 'Sueldo', color: '#256D49' });
+    expect(visual.originTag).toEqual({ label: 'MercadoPago', color: '#23437D' });
+    expect(visual.dateLabel).toBeNull();
     expect(visual.iconName).toBe('arrow-down');
+    expect(visual.iconBg).toBe('var(--m3-positive-bg)');
+    expect(visual.iconFg).toBe('var(--m3-positive-fg)');
+    expect(visual.rowStripeColor).toBe('var(--m3-positive-fg)');
     expect(visual.amountColor).toBe('var(--m3-positive-fg)');
   });
 
-  it('falls back to neutral row when transaction has no category or invalid category color', () => {
+  it('falls back to neutral category tag when uncategorized or color is invalid while keeping origin tag color', () => {
     const uncategorized = resolveTransactionRowVisual(
       makeTx({ categoryId: null }),
       categories,
       origins,
       true,
     );
-    expect(uncategorized.accentColor).toBeNull();
-    expect(uncategorized.categoryName).toBeNull();
-    expect(uncategorized.metaText).toBe('Sin categoría · MercadoPago · 2026-12-15');
+    expect(uncategorized.categoryTag).toEqual({ label: 'Sin categoría', color: null });
+    expect(uncategorized.originTag).toEqual({ label: 'MercadoPago', color: '#23437D' });
 
     const invalidColor = resolveTransactionRowVisual(
       makeTx({ categoryId: 'cat-invalid' }),
@@ -123,12 +130,11 @@ describe('resolveTransactionRowVisual', () => {
       origins,
       false,
     );
-    expect(invalidColor.accentColor).toBeNull();
-    expect(invalidColor.categoryName).toBe('Rara');
-    expect(invalidColor.metaText).toBe('MercadoPago');
+    expect(invalidColor.categoryTag).toEqual({ label: 'Rara', color: null });
+    expect(invalidColor.originTag).toEqual({ label: 'MercadoPago', color: '#23437D' });
   });
 
-  it('keeps transfer and exchange rows uncolored by category and formats their metadata', () => {
+  it('returns colored origin and destination tags for transfers and origin tag for exchanges', () => {
     const transfer = resolveTransactionRowVisual(
       makeTx({
         type: 'transfer',
@@ -139,11 +145,14 @@ describe('resolveTransactionRowVisual', () => {
       origins,
       true,
     );
-    expect(transfer.accentColor).toBeNull();
-    expect(transfer.categoryName).toBeNull();
+    expect(transfer.kindLabel).toBe('Transferencia');
+    expect(transfer.categoryTag).toBeNull();
+    expect(transfer.originTag).toEqual({ label: 'MercadoPago', color: '#23437D' });
+    expect(transfer.destinationOriginTag).toEqual({ label: 'Efectivo', color: '#1C5C3A' });
     expect(transfer.iconName).toBe('arrow-left-right');
+    expect(transfer.iconBg).toBe('var(--m3-digital-bg)');
+    expect(transfer.rowStripeColor).toBe('var(--m3-digital-fg)');
     expect(transfer.amountColor).toBe('var(--m3-on-surface)');
-    expect(transfer.metaText).toBe('Transferencia · MercadoPago → Efectivo · 2026-12-15');
 
     const exchange = resolveTransactionRowVisual(
       makeTx({ type: 'exchange', categoryId: null }),
@@ -151,9 +160,11 @@ describe('resolveTransactionRowVisual', () => {
       origins,
       false,
     );
-    expect(exchange.accentColor).toBeNull();
-    expect(exchange.fallbackIconBg).toBe('var(--m3-usd-bg)');
-    expect(exchange.metaText).toBe('Cambio USD · MercadoPago');
+    expect(exchange.kindLabel).toBe('Cambio USD');
+    expect(exchange.categoryTag).toBeNull();
+    expect(exchange.originTag).toEqual({ label: 'MercadoPago', color: '#23437D' });
+    expect(exchange.destinationOriginTag).toBeNull();
+    expect(exchange.iconBg).toBe('var(--m3-usd-bg)');
   });
 
   it('validates hex colors strictly', () => {

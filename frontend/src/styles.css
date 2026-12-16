@@ -161,17 +161,16 @@ body {
   border-radius: 9999px;
 }
 
-/* Filas de movimientos teñidas con el color de su categoría */
+/* Filas de movimientos y etiquetas de categoría / medio de pago */
 .tx-list > :not(:first-child) {
-  border-top: 1px solid color-mix(in srgb, var(--m3-outline) 75%, transparent);
+  border-top: 1px solid var(--m3-outline);
 }
 
 .tx-row {
   background: transparent;
   color: var(--m3-on-surface);
-  transition:
-    background-color 150ms ease,
-    opacity 150ms ease;
+  box-shadow: inset 4px 0 0 var(--tx-stripe, transparent);
+  transition: background-color 150ms ease;
 }
 
 .tx-row:hover {
@@ -183,46 +182,24 @@ body {
   outline-offset: -2px;
 }
 
-.tx-row-categorized {
-  --tx-fg: var(--tx-accent);
-  background: color-mix(in srgb, var(--tx-accent) 13%, var(--m3-surface));
-  box-shadow: inset 4px 0 0 var(--tx-accent);
+.tx-tag {
+  --tag-fg: var(--tag-color);
+  background: color-mix(in srgb, var(--tag-color) 13%, var(--m3-surface));
+  border: 1px solid color-mix(in srgb, var(--tag-color) 28%, transparent);
+  color: var(--tag-fg);
 }
 
-.tx-row-categorized:hover {
-  background: color-mix(in srgb, var(--tx-accent) 20%, var(--m3-surface));
+.dark .tx-tag {
+  --tag-fg: color-mix(in srgb, var(--tag-color) 42%, #ffffff);
+  background: color-mix(in srgb, var(--tag-color) 26%, var(--m3-surface));
+  border: 1px solid color-mix(in srgb, var(--tag-fg) 30%, transparent);
+  color: var(--tag-fg);
 }
 
-.tx-row-categorized .tx-icon-badge {
-  background: color-mix(in srgb, var(--tx-accent) 22%, var(--m3-surface));
-  color: var(--tx-fg);
-}
-
-.tx-row-categorized .tx-cat-pill {
-  background: rgba(255, 255, 255, 0.62);
-  border: 1px solid color-mix(in srgb, var(--tx-accent) 24%, transparent);
-  color: var(--tx-fg);
-}
-
-.dark .tx-row-categorized {
-  --tx-fg: color-mix(in srgb, var(--tx-accent) 46%, #ffffff);
-  background: color-mix(in srgb, var(--tx-accent) 25%, var(--m3-surface));
-  box-shadow: inset 4px 0 0 color-mix(in srgb, var(--tx-accent) 78%, #ffffff);
-}
-
-.dark .tx-row-categorized:hover {
-  background: color-mix(in srgb, var(--tx-accent) 33%, var(--m3-surface));
-}
-
-.dark .tx-row-categorized .tx-icon-badge {
-  background: color-mix(in srgb, var(--tx-accent) 38%, var(--m3-surface));
-  color: var(--tx-fg);
-}
-
-.dark .tx-row-categorized .tx-cat-pill {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid color-mix(in srgb, var(--tx-fg) 26%, transparent);
-  color: var(--tx-fg);
+.tx-tag-neutral {
+  background: var(--m3-surface-low);
+  border: 1px solid var(--m3-outline);
+  color: var(--m3-on-surface-var);
 }
 
 /* Rounded Material Bottom Sheet & Dialog overrides */

@@ -278,11 +278,12 @@ export interface TransactionSheetData {
               <button
                 type="button"
                 (click)="originId.set(origin.id)"
-                class="rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer"
+                class="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer"
                 [style.background]="originId() === origin.id ? 'var(--m3-primary-container)' : 'var(--m3-surface-low)'"
                 [style.color]="originId() === origin.id ? 'var(--m3-on-primary-container)' : 'var(--m3-on-surface-var)'"
                 [style.border]="originId() === origin.id ? '1.5px solid var(--m3-primary)' : '1px solid transparent'"
               >
+                <span class="h-2.5 w-2.5 rounded-full shrink-0" [style.background]="origin.color"></span>
                 {{ origin.name }}
               </button>
             }
@@ -305,11 +306,12 @@ export interface TransactionSheetData {
                 <button
                   type="button"
                   (click)="destinationOriginId.set(origin.id)"
-                  class="rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer"
+                  class="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer"
                   [style.background]="destinationOriginId() === origin.id ? 'var(--m3-cash-bg)' : 'var(--m3-surface-low)'"
                   [style.color]="destinationOriginId() === origin.id ? 'var(--m3-cash-fg)' : 'var(--m3-on-surface-var)'"
                   [style.border]="destinationOriginId() === origin.id ? '1.5px solid var(--m3-cash-fg)' : '1px solid transparent'"
                 >
+                  <span class="h-2.5 w-2.5 rounded-full shrink-0" [style.background]="origin.color"></span>
                   {{ origin.name }}
                 </button>
               }

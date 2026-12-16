@@ -6,13 +6,21 @@ import { MoneyDisplayComponent } from './money-display.component';
 
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
+export interface TransactionTag {
+  label: string;
+  color: string | null;
+}
+
 export interface TransactionRowVisual {
-  accentColor: string | null;
-  categoryName: string | null;
-  metaText: string;
+  kindLabel: string | null;
+  categoryTag: TransactionTag | null;
+  originTag: TransactionTag;
+  destinationOriginTag: TransactionTag | null;
+  dateLabel: string | null;
   iconName: 'arrow-down' | 'arrow-up' | 'arrow-left-right';
-  fallbackIconBg: string;
-  fallbackIconFg: string;
+  iconBg: string;
+  iconFg: string;
+  rowStripeColor: string;
   amountColor: string;
 }
 
@@ -28,13 +36,16 @@ export function resolveTransactionRowVisual(
   originsMap: ReadonlyMap<string, Origin>,
   showDate: boolean,
 ): TransactionRowVisual {
-  const originName = originsMap.get(tx.originId)?.name ?? 'Origen';
-  const dateSuffix = showDate ? ` · ${tx.date}` : '';
+  const origin = originsMap.get(tx.originId) ?? null;
+  const originTag: TransactionTag = {
+    label: origin?.name ?? 'Origen',
+    color: sanitizeHexColor(origin?.color),
+  };
 
   const iconName: TransactionRowVisual['iconName'] =
     tx.type === 'in' ? 'arrow-down' : tx.type === 'out' ? 'arrow-up' : 'arrow-left-right';
 
-  const fallbackIconBg =
+  const iconBg =
     tx.type === 'in'
       ? 'var(--m3-positive-bg)'
       : tx.type === 'out'
@@ -43,7 +54,7 @@ export function resolveTransactionRowVisual(
           ? 'var(--m3-usd-bg)'
           : 'var(--m3-digital-bg)';
 
-  const fallbackIconFg =
+  const iconFg =
     tx.type === 'in'
       ? 'var(--m3-positive-fg)'
       : tx.type === 'out'
@@ -59,45 +70,60 @@ export function resolveTransactionRowVisual(
         ? 'var(--m3-negative-fg)'
         : 'var(--m3-on-surface)';
 
+  const rowStripeColor = iconFg;
+
+  const dateLabel = showDate ? tx.date : null;
+
   if (tx.type === 'transfer') {
-    const destName = tx.destinationOriginId ? originsMap.get(tx.destinationOriginId)?.name ?? '' : '';
+    const destOrigin = tx.destinationOriginId ? originsMap.get(tx.destinationOriginId) ?? null : null;
+    const destinationOriginTag: TransactionTag | null = destOrigin
+      ? { label: destOrigin.name, color: sanitizeHexColor(destOrigin.color) }
+      : null;
+
     return {
-      accentColor: null,
-      categoryName: null,
-      metaText: `Transferencia · ${originName} → ${destName}${dateSuffix}`,
+      kindLabel: 'Transferencia',
+      categoryTag: null,
+      originTag,
+      destinationOriginTag,
+      dateLabel,
       iconName,
-      fallbackIconBg,
-      fallbackIconFg,
+      iconBg,
+      iconFg,
+      rowStripeColor,
       amountColor,
     };
   }
 
   if (tx.type === 'exchange') {
     return {
-      accentColor: null,
-      categoryName: null,
-      metaText: `Cambio USD · ${originName}${dateSuffix}`,
+      kindLabel: 'Cambio USD',
+      categoryTag: null,
+      originTag,
+      destinationOriginTag: null,
+      dateLabel,
       iconName,
-      fallbackIconBg,
-      fallbackIconFg,
+      iconBg,
+      iconFg,
+      rowStripeColor,
       amountColor,
     };
   }
 
   const category = tx.categoryId ? categoriesMap.get(tx.categoryId) ?? null : null;
-  const accentColor = sanitizeHexColor(category?.color);
-  const categoryName = category?.name ?? null;
-  const metaText = categoryName
-    ? `${originName}${dateSuffix}`
-    : `Sin categoría · ${originName}${dateSuffix}`;
+  const categoryTag: TransactionTag = category
+    ? { label: category.name, color: sanitizeHexColor(category.color) }
+    : { label: 'Sin categoría', color: null };
 
   return {
-    accentColor,
-    categoryName,
-    metaText,
+    kindLabel: null,
+    categoryTag,
+    originTag,
+    destinationOriginTag: null,
+    dateLabel,
     iconName,
-    fallbackIconBg,
-    fallbackIconFg,
+    iconBg,
+    iconFg,
+    rowStripeColor,
     amountColor,
   };
 }
@@ -112,39 +138,79 @@ export function resolveTransactionRowVisual(
       type="button"
       (click)="selected.emit(transaction())"
       class="tx-row flex w-full items-center justify-between gap-3 px-4 py-3 text-left border-0 cursor-pointer"
-      [class.tx-row-categorized]="!!visual().accentColor"
-      [style.--tx-accent]="visual().accentColor"
+      [style.--tx-stripe]="visual().rowStripeColor"
     >
       <div class="flex items-center gap-3 min-w-0 flex-1">
         <div
-          class="tx-icon-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-xs font-bold"
-          [style.background]="visual().accentColor ? null : visual().fallbackIconBg"
-          [style.color]="visual().accentColor ? null : visual().fallbackIconFg"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-xs font-bold"
+          [style.background]="visual().iconBg"
+          [style.color]="visual().iconFg"
         >
           <app-icon [name]="visual().iconName" [size]="18" />
         </div>
         <div class="min-w-0 flex-1">
           <div class="truncate text-sm font-semibold">{{ transaction().description }}</div>
           <div
-            class="mt-0.5 flex items-center gap-1.5 text-xs min-w-0"
+            class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] min-w-0"
             style="color: var(--m3-on-surface-var)"
           >
-            @if (visual().categoryName) {
+            @if (visual().kindLabel) {
+              <span class="font-semibold shrink-0">{{ visual().kindLabel }}</span>
+            }
+
+            @if (visual().categoryTag; as catTag) {
               <span
-                class="tx-cat-pill inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 max-w-[55%]"
-                [style.background]="visual().accentColor ? null : 'var(--m3-surface-low)'"
-                [style.color]="visual().accentColor ? null : 'var(--m3-on-surface-var)'"
+                class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold max-w-full min-w-0"
+                [class.tx-tag]="!!catTag.color"
+                [class.tx-tag-neutral]="!catTag.color"
+                [style.--tag-color]="catTag.color"
               >
-                @if (visual().accentColor) {
+                @if (catTag.color) {
                   <span
                     class="h-1.5 w-1.5 rounded-full shrink-0"
                     style="background: currentColor"
                   ></span>
                 }
-                <span class="truncate">{{ visual().categoryName }}</span>
+                <span class="truncate">{{ catTag.label }}</span>
               </span>
             }
-            <span class="truncate">{{ visual().metaText }}</span>
+
+            <span
+              class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold max-w-full min-w-0"
+              [class.tx-tag]="!!visual().originTag.color"
+              [class.tx-tag-neutral]="!visual().originTag.color"
+              [style.--tag-color]="visual().originTag.color"
+            >
+              @if (visual().originTag.color) {
+                <span
+                  class="h-1.5 w-1.5 rounded-full shrink-0"
+                  style="background: currentColor"
+                ></span>
+              }
+              <span class="truncate">{{ visual().originTag.label }}</span>
+            </span>
+
+            @if (visual().destinationOriginTag; as destTag) {
+              <span class="text-[10px] font-semibold opacity-75">→</span>
+              <span
+                class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold max-w-full min-w-0"
+                [class.tx-tag]="!!destTag.color"
+                [class.tx-tag-neutral]="!destTag.color"
+                [style.--tag-color]="destTag.color"
+              >
+                @if (destTag.color) {
+                  <span
+                    class="h-1.5 w-1.5 rounded-full shrink-0"
+                    style="background: currentColor"
+                  ></span>
+                }
+                <span class="truncate">{{ destTag.label }}</span>
+              </span>
+            }
+
+            @if (visual().dateLabel) {
+              <span class="text-[11px] shrink-0">· {{ visual().dateLabel }}</span>
+            }
           </div>
         </div>
       </div>
