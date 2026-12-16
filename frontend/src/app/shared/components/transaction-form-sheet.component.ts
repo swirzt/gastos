@@ -210,11 +210,12 @@ export interface TransactionSheetData {
                 <button
                   type="button"
                   (click)="categoryId.set(cat.id)"
-                  class="rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer"
+                  class="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer"
                   [style.background]="categoryId() === cat.id ? 'var(--m3-primary-container)' : 'var(--m3-surface-low)'"
                   [style.color]="categoryId() === cat.id ? 'var(--m3-on-primary-container)' : 'var(--m3-on-surface-var)'"
                   [style.border]="categoryId() === cat.id ? '1.5px solid var(--m3-primary)' : '1px solid transparent'"
                 >
+                  <span class="h-2.5 w-2.5 rounded-full shrink-0" [style.background]="cat.color"></span>
                   {{ cat.name }}
                 </button>
               }

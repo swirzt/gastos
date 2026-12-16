@@ -11,11 +11,12 @@ import { FinanceStoreService } from '../../core/services/finance-store.service';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 import { MoneyDisplayComponent } from '../../shared/components/money-display.component';
 import { TransactionFormSheetComponent } from '../../shared/components/transaction-form-sheet.component';
+import { TransactionRowComponent } from '../../shared/components/transaction-row.component';
 
 @Component({
   selector: 'app-transactions',
   standalone: true,
-  imports: [FormsModule, AppIconComponent, MoneyDisplayComponent],
+  imports: [FormsModule, AppIconComponent, MoneyDisplayComponent, TransactionRowComponent],
   template: `
     <div class="space-y-4">
       <!-- Month switcher -->
@@ -151,47 +152,9 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
             <div class="mb-1.5 px-1 text-xs font-bold uppercase tracking-wide" style="color: var(--m3-on-surface-var)">
               {{ formatDateHeader(group.date) }}
             </div>
-            <div class="m3-card divide-y" style="border-color: var(--m3-outline)">
+            <div class="m3-card overflow-hidden tx-list">
               @for (tx of group.items; track tx.id) {
-                <button
-                  type="button"
-                  (click)="openEdit(tx)"
-                  class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left bg-transparent border-0 cursor-pointer hover:opacity-85 transition"
-                  style="color: var(--m3-on-surface)"
-                >
-                  <div class="min-w-0">
-                    <div class="truncate text-sm font-semibold">{{ tx.description }}</div>
-                    <div class="text-xs truncate" style="color: var(--m3-on-surface-var)">
-                      {{ describeTx(tx) }}
-                    </div>
-                  </div>
-                  <div class="text-right shrink-0">
-                    <div
-                      class="text-sm font-bold"
-                      [style.color]="
-                        tx.type === 'in'
-                          ? 'var(--m3-positive-fg)'
-                          : tx.type === 'out'
-                            ? 'var(--m3-negative-fg)'
-                            : 'var(--m3-on-surface)'
-                      "
-                    >
-                      <app-money
-                        [minorUnits]="tx.type === 'out' ? -tx.amountMinorUnits : tx.amountMinorUnits"
-                        [currency]="tx.currency"
-                        [showSign]="tx.type === 'in'"
-                      />
-                    </div>
-                    @if (tx.type === 'exchange' && tx.destinationAmountMinorUnits) {
-                      <div class="text-[11px] font-semibold" style="color: var(--m3-positive-fg)">
-                        +<app-money
-                          [minorUnits]="tx.destinationAmountMinorUnits"
-                          [currency]="tx.destinationCurrency ?? 'USD'"
-                        />
-                      </div>
-                    }
-                  </div>
-                </button>
+                <app-transaction-row [transaction]="tx" (selected)="openEdit($event)" />
               }
             </div>
           </div>
@@ -300,20 +263,5 @@ export class TransactionsComponent {
       day: 'numeric',
       month: 'short',
     }).format(dt);
-  }
-
-  describeTx(tx: Transaction): string {
-    const oMap = this.store.originsMap();
-    const cMap = this.store.categoriesMap();
-    const originName = oMap.get(tx.originId)?.name ?? 'Origen';
-    if (tx.type === 'transfer') {
-      const dest = tx.destinationOriginId ? oMap.get(tx.destinationOriginId)?.name : '';
-      return `Transferencia · ${originName} → ${dest}`;
-    }
-    if (tx.type === 'exchange') {
-      return `Cambio USD · ${originName}`;
-    }
-    const cat = tx.categoryId ? cMap.get(tx.categoryId)?.name : 'Sin categoría';
-    return `${cat} · ${originName}`;
   }
 }

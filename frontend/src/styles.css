@@ -161,6 +161,70 @@ body {
   border-radius: 9999px;
 }
 
+/* Filas de movimientos teñidas con el color de su categoría */
+.tx-list > :not(:first-child) {
+  border-top: 1px solid color-mix(in srgb, var(--m3-outline) 75%, transparent);
+}
+
+.tx-row {
+  background: transparent;
+  color: var(--m3-on-surface);
+  transition:
+    background-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.tx-row:hover {
+  background: var(--m3-surface-low);
+}
+
+.tx-row:focus-visible {
+  outline: 2px solid var(--m3-primary);
+  outline-offset: -2px;
+}
+
+.tx-row-categorized {
+  --tx-fg: var(--tx-accent);
+  background: color-mix(in srgb, var(--tx-accent) 13%, var(--m3-surface));
+  box-shadow: inset 4px 0 0 var(--tx-accent);
+}
+
+.tx-row-categorized:hover {
+  background: color-mix(in srgb, var(--tx-accent) 20%, var(--m3-surface));
+}
+
+.tx-row-categorized .tx-icon-badge {
+  background: color-mix(in srgb, var(--tx-accent) 22%, var(--m3-surface));
+  color: var(--tx-fg);
+}
+
+.tx-row-categorized .tx-cat-pill {
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid color-mix(in srgb, var(--tx-accent) 24%, transparent);
+  color: var(--tx-fg);
+}
+
+.dark .tx-row-categorized {
+  --tx-fg: color-mix(in srgb, var(--tx-accent) 46%, #ffffff);
+  background: color-mix(in srgb, var(--tx-accent) 25%, var(--m3-surface));
+  box-shadow: inset 4px 0 0 color-mix(in srgb, var(--tx-accent) 78%, #ffffff);
+}
+
+.dark .tx-row-categorized:hover {
+  background: color-mix(in srgb, var(--tx-accent) 33%, var(--m3-surface));
+}
+
+.dark .tx-row-categorized .tx-icon-badge {
+  background: color-mix(in srgb, var(--tx-accent) 38%, var(--m3-surface));
+  color: var(--tx-fg);
+}
+
+.dark .tx-row-categorized .tx-cat-pill {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--tx-fg) 26%, transparent);
+  color: var(--tx-fg);
+}
+
 /* Rounded Material Bottom Sheet & Dialog overrides */
 .gastos-bottom-sheet .mat-bottom-sheet-container {
   background: var(--m3-surface) !important;

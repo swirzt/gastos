@@ -9,11 +9,12 @@ import { PrivacyService } from '../../core/services/privacy.service';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 import { MoneyDisplayComponent } from '../../shared/components/money-display.component';
 import { TransactionFormSheetComponent } from '../../shared/components/transaction-form-sheet.component';
+import { TransactionRowComponent } from '../../shared/components/transaction-row.component';
 
 @Component({
   selector: 'app-home',
   standalone: true,
-  imports: [RouterLink, AppIconComponent, MoneyDisplayComponent],
+  imports: [RouterLink, AppIconComponent, MoneyDisplayComponent, TransactionRowComponent],
   template: `
     <!-- Desktop Header -->
     <div class="hidden md:flex items-center justify-between mb-6">
@@ -253,47 +254,9 @@ import { TransactionFormSheetComponent } from '../../shared/components/transacti
           </button>
         </div>
       } @else {
-        <div class="m3-card divide-y" style="border-color: var(--m3-outline)">
+        <div class="m3-card overflow-hidden tx-list">
           @for (tx of recentTransactions(); track tx.id) {
-            <button
-              type="button"
-              (click)="openEdit(tx)"
-              class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left bg-transparent border-0 cursor-pointer hover:opacity-85 transition"
-              style="color: var(--m3-on-surface)"
-            >
-              <div class="flex items-center gap-3 min-w-0">
-                <div
-                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-xs font-bold"
-                  [style.background]="txIconBg(tx)"
-                  [style.color]="txIconFg(tx)"
-                >
-                  <app-icon [name]="txIconName(tx)" [size]="18" />
-                </div>
-                <div class="min-w-0">
-                  <div class="truncate text-sm font-semibold">{{ tx.description }}</div>
-                  <div class="text-xs truncate" style="color: var(--m3-on-surface-var)">
-                    {{ txSubtitle(tx) }}
-                  </div>
-                </div>
-              </div>
-              <div class="text-right shrink-0">
-                <div class="text-sm font-bold" [style.color]="txAmountColor(tx)">
-                  <app-money
-                    [minorUnits]="tx.type === 'out' ? -tx.amountMinorUnits : tx.amountMinorUnits"
-                    [currency]="tx.currency"
-                    [showSign]="tx.type === 'in'"
-                  />
-                </div>
-                @if (tx.type === 'exchange' && tx.destinationAmountMinorUnits) {
-                  <div class="text-[11px] font-semibold" style="color: var(--m3-positive-fg)">
-                    +<app-money
-                      [minorUnits]="tx.destinationAmountMinorUnits"
-                      [currency]="tx.destinationCurrency ?? 'USD'"
-                    />
-                  </div>
-                }
-              </div>
-            </button>
+            <app-transaction-row [transaction]="tx" [showDate]="true" (selected)="openEdit($event)" />
           }
         </div>
       }
@@ -349,47 +312,5 @@ export class HomeComponent {
       panelClass: 'gastos-bottom-sheet',
       data: { transaction: tx },
     });
-  }
-
-  txIconName(tx: Transaction): string {
-    if (tx.type === 'in') return 'arrow-down';
-    if (tx.type === 'out') return 'arrow-up';
-    return 'arrow-left-right';
-  }
-
-  txIconBg(tx: Transaction): string {
-    if (tx.type === 'in') return 'var(--m3-positive-bg)';
-    if (tx.type === 'out') return 'var(--m3-negative-bg)';
-    if (tx.type === 'exchange') return 'var(--m3-usd-bg)';
-    return 'var(--m3-digital-bg)';
-  }
-
-  txIconFg(tx: Transaction): string {
-    if (tx.type === 'in') return 'var(--m3-positive-fg)';
-    if (tx.type === 'out') return 'var(--m3-negative-fg)';
-    if (tx.type === 'exchange') return 'var(--m3-usd-fg)';
-    return 'var(--m3-digital-fg)';
-  }
-
-  txAmountColor(tx: Transaction): string {
-    if (tx.type === 'in') return 'var(--m3-positive-fg)';
-    if (tx.type === 'out') return 'var(--m3-negative-fg)';
-    return 'var(--m3-on-surface)';
-  }
-
-  txSubtitle(tx: Transaction): string {
-    const oMap = this.store.originsMap();
-    const cMap = this.store.categoriesMap();
-    const originName = oMap.get(tx.originId)?.name ?? 'Origen';
-
-    if (tx.type === 'transfer') {
-      const destName = tx.destinationOriginId ? oMap.get(tx.destinationOriginId)?.name : '';
-      return `Transferencia · ${originName} → ${destName} · ${tx.date}`;
-    }
-    if (tx.type === 'exchange') {
-      return `Cambio USD · ${originName} · ${tx.date}`;
-    }
-    const catName = tx.categoryId ? cMap.get(tx.categoryId)?.name : 'Sin categoría';
-    return `${catName} · ${originName} · ${tx.date}`;
   }
 }
