@@ -39,6 +39,8 @@ services:
       Jwt__Key: ${JWT_KEY:?Definir JWT_KEY (32+ caracteres) en docker/.env}
       Jwt__Issuer: ${JWT_ISSUER:-gastos-api}
       Jwt__Audience: ${JWT_AUDIENCE:-gastos-web}
+      Turnstile__SiteKey: ${TURNSTILE_SITE_KEY:-}
+      Turnstile__SecretKey: ${TURNSTILE_SECRET_KEY:-}
       Cors__AllowedOrigins__0: ${APP_ORIGIN:-https://gastos.example.com}
     networks:
       - gastos-net

@@ -2,7 +2,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using Gastos.Application.Dtos;
+using Gastos.Application.Interfaces;
 using Gastos.Infrastructure.Identity;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.IdentityModel.Tokens;
@@ -13,11 +15,28 @@ namespace Gastos.Api.Controllers;
 [Route("api/[controller]")]
 public sealed class AuthController(
     UserManager<ApplicationUser> userManager,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration,
+    ITurnstileValidator turnstileValidator) : ControllerBase
 {
+    [HttpGet("config")]
+    [AllowAnonymous]
+    public ActionResult<AuthConfigResponse> Config()
+    {
+        var siteKey = configuration["Turnstile:SiteKey"];
+        var enabled = turnstileValidator.IsEnabled && !string.IsNullOrWhiteSpace(siteKey);
+        return Ok(new AuthConfigResponse(enabled ? siteKey!.Trim() : null));
+    }
+
     [HttpPost("register")]
     public async Task<ActionResult<AuthResponse>> Register([FromBody] AuthRegisterRequest request)
     {
+        // Se valida antes de tocar la base para que un bot no pueda enumerar emails registrados.
+        var remoteIp = Request.Headers["X-Forwarded-For"].ToString().Split(',')[0].Trim();
+        if (!await turnstileValidator.ValidateAsync(request.TurnstileToken, remoteIp, HttpContext.RequestAborted))
+        {
+            return BadRequest(new { message = "No pudimos verificar que no sos un robot. Completá la verificación e intentá de nuevo." });
+        }
+
         var existing = await userManager.FindByEmailAsync(request.Email);
         if (existing is not null)
         {

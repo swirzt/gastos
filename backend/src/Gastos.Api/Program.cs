@@ -59,6 +59,10 @@ builder.Services.AddHttpClient<IExchangeRateService, DolarApiExchangeRateService
     client.Timeout = TimeSpan.FromSeconds(10);
 });
 builder.Services.AddScoped<ISyncService, SyncService>();
+builder.Services.AddHttpClient<ITurnstileValidator, TurnstileValidator>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
 
 builder.Services.AddCors(options =>
 {
