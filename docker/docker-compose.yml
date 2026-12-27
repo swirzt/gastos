@@ -37,6 +37,9 @@ services:
       Jwt__Key: ${JWT_KEY:-DEV_ONLY_CHANGE_IN_PRODUCTION_MIN_32_CHARS_KEY!}
       Jwt__Issuer: gastos-api
       Jwt__Audience: gastos-web
+      Turnstile__SiteKey: ${TURNSTILE_SITE_KEY:-}
+      Turnstile__SecretKey: ${TURNSTILE_SECRET_KEY:-}
+      Analytics__CloudflareToken: ${CLOUDFLARE_ANALYTICS_TOKEN:-}
     networks:
       - gastos-net
 

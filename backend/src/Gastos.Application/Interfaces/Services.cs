@@ -21,3 +21,12 @@ public interface ISyncService
     Task<SyncPushResponse> PushAsync(Guid userId, SyncPushRequest request, CancellationToken ct = default);
     Task<SyncPullResponse> PullAsync(Guid userId, DateTime? sinceUtc, CancellationToken ct = default);
 }
+
+public interface ITurnstileValidator
+{
+    /// <summary>Verdadero si hay una secret key configurada.</summary>
+    bool IsEnabled { get; }
+
+    /// <summary>Si Turnstile está desactivado, siempre devuelve verdadero.</summary>
+    Task<bool> ValidateAsync(string? token, string? remoteIp, CancellationToken cancellationToken = default);
+}

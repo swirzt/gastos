@@ -12,6 +12,7 @@ import { FinanceStoreService } from './core/services/finance-store.service';
 import { NumberFormatService } from './core/services/number-format.service';
 import { SyncService } from './core/services/sync.service';
 import { ThemeService } from './core/services/theme.service';
+import { loadAnalytics } from './core/utils/analytics';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -24,6 +25,7 @@ export const appConfig: ApplicationConfig = {
       const sync = inject(SyncService);
       await store.init();
       sync.triggerBackgroundSync(0);
+      void loadAnalytics();
     }),
     provideServiceWorker('ngsw-worker.js', {
       enabled: !isDevMode(),

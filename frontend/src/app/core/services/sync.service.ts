@@ -95,6 +95,8 @@ export class SyncService {
   readonly lastSummary = signal<string | null>(null);
   readonly online = signal<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   private lastAutoSyncMs = 0;
+  /** Site key de Turnstile por URL de servidor (solo respuestas exitosas). */
+  private readonly turnstileSiteKeys = new Map<string, string | null>();
 
   readonly isAuthenticated = computed(() => {
     const s = this.session();
@@ -163,12 +165,52 @@ export class SyncService {
     return (await res.json()) as ServerHealthInfo;
   }
 
-  async register(email: string, password: string, displayName: string): Promise<void> {
-    this.lastError.set(null);
-    const res = await this.fetchJson<AuthResponse>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email: email.trim(), password, displayName: displayName.trim() }),
+  /** `GET /api/auth/config`. Devuelve null si el servidor no exige Turnstile. */
+  async fetchTurnstileSiteKey(): Promise<string | null> {
+    const baseUrl = this.session().apiBaseUrl;
+    const cached = this.turnstileSiteKeys.get(baseUrl);
+    if (cached !== undefined) return cached;
+
+    const res = await fetch(`${baseUrl}/api/auth/config`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
     });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const body = (await res.json()) as { turnstileSiteKey?: string | null };
+    const siteKey = body.turnstileSiteKey || null;
+    this.turnstileSiteKeys.set(baseUrl, siteKey);
+    return siteKey;
+  }
+
+  /** Descarta la config cacheada (por si cambió en el servidor). */
+  clearTurnstileConfig(): void {
+    this.turnstileSiteKeys.clear();
+  }
+
+  async register(
+    email: string,
+    password: string,
+    displayName: string,
+    turnstileToken?: string,
+  ): Promise<void> {
+    this.lastError.set(null);
+    let res: AuthResponse;
+    try {
+      res = await this.fetchJson<AuthResponse>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          displayName: displayName.trim(),
+          turnstileToken,
+        }),
+      });
+    } catch (err) {
+      this.lastError.set(err instanceof Error ? err.message : 'No se pudo crear la cuenta');
+      throw err;
+    }
     this.saveSession({
       ...this.session(),
       accessToken: res.accessToken,
@@ -181,10 +223,16 @@ export class SyncService {
 
   async login(email: string, password: string): Promise<void> {
     this.lastError.set(null);
-    const res = await this.fetchJson<AuthResponse>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email: email.trim(), password }),
-    });
+    let res: AuthResponse;
+    try {
+      res = await this.fetchJson<AuthResponse>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+    } catch (err) {
+      this.lastError.set(err instanceof Error ? err.message : 'No se pudo iniciar sesión');
+      throw err;
+    }
     this.saveSession({
       ...this.session(),
       accessToken: res.accessToken,

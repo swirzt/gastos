@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -26,6 +26,7 @@ import { ThemeService } from '../../core/services/theme.service';
 import { buildTransactionsCsv } from '../../core/utils/csv-export';
 import { APP_BUILD_INFO, formatBuildLabel } from '../../core/version';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
+import { TurnstileWidgetComponent } from '../../shared/components/turnstile-widget.component';
 import { DecimalInputDirective } from '../../shared/directives/decimal-input.directive';
 
 type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
@@ -33,7 +34,13 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
 @Component({
   selector: 'app-settings',
   standalone: true,
-  imports: [FormsModule, RouterLink, AppIconComponent, DecimalInputDirective],
+  imports: [
+    FormsModule,
+    RouterLink,
+    AppIconComponent,
+    DecimalInputDirective,
+    TurnstileWidgetComponent,
+  ],
   template: `
     <div class="space-y-4">
       <div class="hidden md:block">
@@ -684,10 +691,19 @@ type SettingsTab = 'categories' | 'origins' | 'cards' | 'general';
                 </div>
               }
 
+              @if (authMode() === 'register' && turnstileSiteKey(); as siteKey) {
+                <app-turnstile-widget [siteKey]="siteKey" (tokenChange)="turnstileToken.set($event)" />
+                @if (!turnstileToken()) {
+                  <p class="text-[11px]" style="color: var(--m3-on-surface-var)">
+                    Completá la verificación para poder registrarte.
+                  </p>
+                }
+              }
+
               <button
                 type="button"
                 (click)="submitAuth()"
-                [disabled]="authLoading() || !authEmail().trim() || authPassword().length < 6"
+                [disabled]="authLoading() || !authEmail().trim() || authPassword().length < 6 || awaitingTurnstile()"
                 class="rounded-full px-4 py-2 text-xs font-bold border-0 cursor-pointer disabled:opacity-40"
                 style="background: var(--m3-primary); color: var(--m3-primary-fg)"
               >
@@ -940,6 +956,33 @@ export class SettingsComponent {
     if (this.activeTab() === 'general') {
       void this.refreshServerVersion();
     }
+
+    // Consulta la config al entrar en "Crear cuenta" o al cambiar la URL del servidor.
+    effect((onCleanup) => {
+      this.apiBaseUrl();
+      if (this.authMode() !== 'register' || this.activeTab() !== 'general') return;
+      this.turnstileSiteKey.set(undefined);
+      this.turnstileToken.set('');
+      let stale = false;
+      // Debounce: la URL cambia con cada tecla.
+      const timer = setTimeout(async () => {
+        const siteKey = await this.loadTurnstileSiteKey();
+        if (!stale) this.turnstileSiteKey.set(siteKey);
+      }, 300);
+      onCleanup(() => {
+        stale = true;
+        clearTimeout(timer);
+      });
+    });
+  }
+
+  private async loadTurnstileSiteKey(): Promise<string | null> {
+    try {
+      return await this.sync.fetchTurnstileSiteKey();
+    } catch {
+      // Sin conexión o servidor sin el endpoint: el registro se intenta igual y decide el backend.
+      return null;
+    }
   }
 
   readonly tabs: { id: SettingsTab; label: string }[] = [
@@ -1007,6 +1050,17 @@ export class SettingsComponent {
   readonly authPassword = signal<string>('');
   readonly authDisplayName = signal<string>('');
   readonly authLoading = signal<boolean>(false);
+
+  // Turnstile (solo registro). undefined = consultando, null = no requerido.
+  readonly turnstileSiteKey = signal<string | null | undefined>(undefined);
+  readonly turnstileToken = signal<string>('');
+  private readonly turnstileWidget = viewChild(TurnstileWidgetComponent);
+  private readonly apiBaseUrl = computed(() => this.sync.session().apiBaseUrl);
+  readonly awaitingTurnstile = computed(() => {
+    if (this.authMode() !== 'register') return false;
+    const siteKey = this.turnstileSiteKey();
+    return siteKey === undefined || (siteKey !== null && !this.turnstileToken());
+  });
 
   parseNullable(val: unknown): number | null {
     return toNullableNumber(val);
@@ -1258,7 +1312,12 @@ export class SettingsComponent {
     this.authLoading.set(true);
     try {
       if (this.authMode() === 'register') {
-        await this.sync.register(this.authEmail(), this.authPassword(), this.authDisplayName());
+        await this.sync.register(
+          this.authEmail(),
+          this.authPassword(),
+          this.authDisplayName(),
+          this.turnstileToken() || undefined,
+        );
         this.snack.open('Cuenta creada y conectada', 'OK', { duration: 2500 });
       } else {
         await this.sync.login(this.authEmail(), this.authPassword());
@@ -1267,6 +1326,11 @@ export class SettingsComponent {
       this.authPassword.set('');
     } catch {
       // Error ya mostrado en sync.lastError()
+      if (this.authMode() === 'register') {
+        this.turnstileWidget()?.reset();
+        this.sync.clearTurnstileConfig();
+        this.turnstileSiteKey.set(await this.loadTurnstileSiteKey());
+      }
     } finally {
       this.authLoading.set(false);
     }
