@@ -236,7 +236,7 @@ export class ShellComponent {
     { label: 'Arqueo & FCI', shortLabel: 'Arqueo', route: '/arqueo', icon: 'scale' },
     { label: 'Tarjetas', shortLabel: 'Tarjetas', route: '/tarjetas', icon: 'card' },
     { label: 'Fijos Mensuales', shortLabel: 'Fijos', route: '/fijos', icon: 'calendar' },
-    { label: 'Juntadas', shortLabel: 'Juntadas', route: '/juntadas', icon: 'users' },
+    { label: 'Compartidos', shortLabel: 'Compart.', route: '/compartidos', icon: 'users' },
     { label: 'Estadísticas', shortLabel: 'Estad.', route: '/estadisticas', icon: 'chart' },
     { label: 'Configuración', shortLabel: 'Config.', route: '/configuracion', icon: 'settings' },
   ];
@@ -261,7 +261,7 @@ export class ShellComponent {
     if (url.startsWith('/arqueo')) return 'Arqueo & FCI';
     if (url.startsWith('/tarjetas')) return 'Tarjetas';
     if (url.startsWith('/fijos')) return 'Fijos Mensuales';
-    if (url.startsWith('/juntadas')) return 'Juntadas';
+    if (url.startsWith('/compartidos') || url.startsWith('/juntadas')) return 'Compartidos';
     if (url.startsWith('/estadisticas')) return 'Estadísticas';
     if (url.startsWith('/importar')) return 'Importar Excel';
     if (url.startsWith('/configuracion')) return 'Configuración';

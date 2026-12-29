@@ -1,11 +1,13 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { MatBottomSheet } from '@angular/material/bottom-sheet';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { type ExpenseGroup } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import {
   computeGroupSummary,
   type ExpenseGroupSummary,
   type OwedToMeItem,
+  partitionExpenseGroupSummaries,
 } from '../../core/utils/phase3-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
 import { MoneyDisplayComponent } from '../../shared/components/money-display.component';
@@ -24,9 +26,9 @@ type GroupsTab = 'groups' | 'owed' | 'links';
       <!-- Header -->
       <div class="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 class="text-xl md:text-2xl font-bold tracking-tight">Juntadas y Devoluciones</h1>
+          <h1 class="text-xl md:text-2xl font-bold tracking-tight">Gastos compartidos</h1>
           <p class="text-xs md:text-sm" style="color: var(--m3-on-surface-var)">
-            Agrupá gastos compartidos, controlá qué te deben y calculá tu costo neto real.
+            Agrupá gastos entre varios, controlá qué te deben y calculá tu costo neto real.
           </p>
         </div>
         <div class="flex items-center gap-2">
@@ -46,7 +48,7 @@ type GroupsTab = 'groups' | 'owed' | 'links';
             style="background: var(--m3-primary); color: var(--m3-primary-fg)"
           >
             <app-icon name="plus" [size]="15" />
-            Nueva juntada
+            Nuevo grupo
           </button>
         </div>
       </div>
@@ -70,13 +72,17 @@ type GroupsTab = 'groups' | 'owed' | 'links';
 
         <div class="m3-card p-4">
           <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
-            Juntadas abiertas
+            Grupos abiertos
           </div>
           <div class="mt-1 text-xl font-bold tabular-nums">
-            {{ store.openExpenseGroups().length }}
+            {{ openGroupSummaries().length }}
           </div>
           <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
-            {{ store.activeExpenseGroups().length }} totales registradas
+            @if (settledGroupSummaries().length > 0) {
+              {{ settledGroupSummaries().length }} saldado{{ settledGroupSummaries().length === 1 ? '' : 's' }} · {{ store.activeExpenseGroups().length }} totales
+            } @else {
+              {{ store.activeExpenseGroups().length }} totales registrados
+            }
           </div>
         </div>
 
@@ -102,7 +108,7 @@ type GroupsTab = 'groups' | 'owed' | 'links';
           [style.background]="activeTab() === 'groups' ? 'var(--m3-surface)' : 'transparent'"
           [style.color]="activeTab() === 'groups' ? 'var(--m3-on-surface)' : 'var(--m3-on-surface-var)'"
         >
-          Grupos ({{ store.activeExpenseGroups().length }})
+          Grupos ({{ openGroupSummaries().length }})
         </button>
         <button
           type="button"
@@ -124,7 +130,7 @@ type GroupsTab = 'groups' | 'owed' | 'links';
         </button>
       </div>
 
-      <!-- TAB 1: GRUPOS / JUNTADAS -->
+      <!-- TAB 1: GRUPOS COMPARTIDOS -->
       @if (activeTab() === 'groups') {
         @if (groupSummaries().length === 0) {
           <div class="m3-card p-6 text-center space-y-3">
@@ -135,9 +141,9 @@ type GroupsTab = 'groups' | 'owed' | 'links';
               <app-icon name="users" [size]="22" />
             </div>
             <div>
-              <p class="text-sm font-bold">Todavía no creaste grupos ni juntadas</p>
+              <p class="text-sm font-bold">Todavía no creaste grupos compartidos</p>
               <p class="mt-1 text-xs" style="color: var(--m3-on-surface-var)">
-                Creá un grupo (ej: "Juntada Padel + Asado" o "Viaje VGB") para asociar varios gastos de distintas categorías y prorratear las devoluciones de tus amigos.
+                Creá un grupo (ej: "Regalo recibida", "Asado y padel" o "Viaje VGB") para asociar varios gastos de distintas categorías y prorratear las devoluciones.
               </p>
             </div>
             <button
@@ -150,203 +156,528 @@ type GroupsTab = 'groups' | 'owed' | 'links';
             </button>
           </div>
         } @else {
-          <div class="space-y-3">
-            @for (summary of groupSummaries(); track summary.group.id) {
-              <div class="m3-card overflow-hidden">
-                <!-- Header del grupo -->
-                <div class="p-4 space-y-3">
-                  <div class="flex items-start justify-between gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      (click)="toggleExpand(summary.group.id)"
-                      class="text-left bg-transparent border-0 cursor-pointer p-0 flex-1 min-w-0"
-                      style="color: var(--m3-on-surface)"
-                    >
-                      <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-base font-bold">{{ summary.group.name }}</span>
-                        <span
-                          class="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
-                          [style.background]="summary.group.status === 'open' ? 'var(--m3-amber-bg)' : 'var(--m3-positive-bg)'"
-                          [style.color]="summary.group.status === 'open' ? 'var(--m3-amber-fg)' : 'var(--m3-positive-fg)'"
+          <div class="space-y-4">
+            <!-- Grupos abiertos -->
+            @if (openGroupSummaries().length === 0) {
+              <div class="m3-card p-5 text-center space-y-2.5">
+                <div
+                  class="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl"
+                  style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+                >
+                  <app-icon name="check-circle" [size]="20" />
+                </div>
+                <div>
+                  <p class="text-sm font-bold">No tenés grupos abiertos</p>
+                  <p class="mt-0.5 text-xs" style="color: var(--m3-on-surface-var)">
+                    Todos tus grupos están saldados. Creá uno nuevo o revisá el historial abajo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  (click)="openNewGroup()"
+                  class="rounded-full px-4 py-2 text-xs font-bold border-0 cursor-pointer"
+                  style="background: var(--m3-primary-container); color: var(--m3-on-primary-container)"
+                >
+                  + Nuevo grupo
+                </button>
+              </div>
+            } @else {
+              <div class="space-y-3">
+                @for (summary of openGroupSummaries(); track summary.group.id) {
+                  <div class="m3-card overflow-hidden">
+                    <!-- Header del grupo -->
+                    <div class="p-4 space-y-3">
+                      <div class="flex items-start justify-between gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          (click)="toggleExpand(summary.group.id)"
+                          class="text-left bg-transparent border-0 cursor-pointer p-0 flex-1 min-w-0"
+                          style="color: var(--m3-on-surface)"
                         >
-                          {{ summary.group.status === 'open' ? 'Abierto' : 'Saldado ✓' }}
-                        </span>
-                      </div>
-                      <div class="mt-0.5 text-xs" style="color: var(--m3-on-surface-var)">
-                        {{ summary.group.date }} · {{ summary.transactions.length + summary.purchases.length }} gastos · {{ summary.links.length }} devoluciones
-                      </div>
-                    </button>
-
-                    <div class="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        (click)="openEditGroup(summary.group)"
-                        class="flex h-8 w-8 items-center justify-center rounded-full border-0 cursor-pointer"
-                        style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
-                        title="Editar grupo"
-                      >
-                        <app-icon name="edit" [size]="14" />
-                      </button>
-                      <button
-                        type="button"
-                        (click)="store.toggleExpenseGroupStatus(summary.group.id)"
-                        class="rounded-full px-3 py-1.5 text-[11px] font-bold border-0 cursor-pointer"
-                        style="background: var(--m3-surface-low); color: var(--m3-on-surface)"
-                      >
-                        {{ summary.group.status === 'open' ? 'Saldar' : 'Reabrir' }}
-                      </button>
-                    </div>
-                  </div>
-
-                  <!-- Métricas Pagado / Recuperado / Costo Neto Real -->
-                  <div class="grid grid-cols-3 gap-2">
-                    <div class="rounded-2xl p-2.5" style="background: var(--m3-surface-low)">
-                      <div class="text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
-                        Pagado
-                      </div>
-                      <div class="mt-0.5 text-sm font-bold">
-                        <app-money [minorUnits]="summary.totalPaidArs" currency="ARS" />
-                      </div>
-                    </div>
-
-                    <div class="rounded-2xl p-2.5" style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)">
-                      <div class="text-[10px] font-semibold opacity-80">Recuperado</div>
-                      <div class="mt-0.5 text-sm font-bold">
-                        <app-money [minorUnits]="summary.totalReimbursedArs" currency="ARS" />
-                      </div>
-                    </div>
-
-                    <div class="rounded-2xl p-2.5" style="background: var(--m3-lavender-bg); color: var(--m3-lavender-fg)">
-                      <div class="text-[10px] font-semibold opacity-80">Tu costo neto</div>
-                      <div class="mt-0.5 text-sm font-bold">
-                        <app-money [minorUnits]="summary.netCostArs" currency="ARS" />
-                      </div>
-                    </div>
-                  </div>
-
-                  @if (summary.pendingToCollectArs > 0) {
-                    <div
-                      class="rounded-xl px-3 py-2 text-xs flex items-center justify-between"
-                      style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
-                    >
-                      <span>Falta cobrar (sobre esperado)</span>
-                      <strong class="tabular-nums">
-                        <app-money [minorUnits]="summary.pendingToCollectArs" currency="ARS" />
-                      </strong>
-                    </div>
-                  }
-
-                  <!-- Prorrateo por categoría -->
-                  @if (summary.categorySharesArs.length > 0) {
-                    <div class="space-y-1.5 pt-1">
-                      <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
-                        Desglose y prorrateo por categoría
-                      </div>
-                      @for (share of summary.categorySharesArs; track share.categoryName) {
-                        <div class="flex items-center justify-between gap-2 text-xs">
-                          <div class="flex items-center gap-2 min-w-0">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="text-base font-bold">{{ summary.group.name }}</span>
                             <span
-                              class="h-2.5 w-2.5 rounded-full shrink-0"
-                              [style.background]="share.color"
-                            ></span>
-                            <span class="truncate font-semibold">{{ share.categoryName }}</span>
-                            <span class="text-[11px]" style="color: var(--m3-on-surface-var)">
-                              ({{ (share.weight * 100).toFixed(0) }}%)
+                              class="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
+                              style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+                            >
+                              Abierto
                             </span>
                           </div>
-                          <div class="text-right shrink-0 tabular-nums">
-                            <span class="font-bold">
-                              <app-money [minorUnits]="share.netMinorUnits" currency="ARS" />
-                            </span>
-                            @if (share.proratedReimbursedMinorUnits > 0) {
-                              <span class="text-[10px] ml-1" style="color: var(--m3-on-surface-var)">
-                                (bruto <app-money [minorUnits]="share.paidMinorUnits" currency="ARS" />)
-                              </span>
-                            }
+                          <div class="mt-0.5 text-xs" style="color: var(--m3-on-surface-var)">
+                            {{ summary.group.date }} · {{ summary.transactions.length + summary.purchases.length }} gastos · {{ summary.links.length }} devoluciones
                           </div>
+                        </button>
+
+                        <div class="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            (click)="openEditGroup(summary.group)"
+                            class="flex h-8 w-8 items-center justify-center rounded-full border-0 cursor-pointer"
+                            style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                            title="Editar grupo"
+                          >
+                            <app-icon name="edit" [size]="14" />
+                          </button>
+                          <button
+                            type="button"
+                            (click)="toggleGroupStatus(summary.group)"
+                            class="rounded-full px-3 py-1.5 text-[11px] font-bold border-0 cursor-pointer"
+                            style="background: var(--m3-surface-low); color: var(--m3-on-surface)"
+                          >
+                            Saldar
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Métricas Pagado / Recuperado / Costo Neto Real -->
+                      <div class="grid grid-cols-3 gap-2">
+                        <div class="rounded-2xl p-2.5" style="background: var(--m3-surface-low)">
+                          <div class="text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                            Pagado
+                          </div>
+                          <div class="mt-0.5 text-sm font-bold">
+                            <app-money [minorUnits]="summary.totalPaidArs" currency="ARS" />
+                          </div>
+                          @if (summary.totalPaidUsd > 0) {
+                            <div class="text-[10px] font-bold" style="color: var(--m3-usd-fg)">
+                              + <app-money [minorUnits]="summary.totalPaidUsd" currency="USD" />
+                            </div>
+                          }
+                        </div>
+
+                        <div class="rounded-2xl p-2.5" style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)">
+                          <div class="text-[10px] font-semibold opacity-80">Recuperado</div>
+                          <div class="mt-0.5 text-sm font-bold">
+                            <app-money [minorUnits]="summary.totalReimbursedArs" currency="ARS" />
+                          </div>
+                          @if (summary.totalReimbursedUsd > 0) {
+                            <div class="text-[10px] font-bold">
+                              + <app-money [minorUnits]="summary.totalReimbursedUsd" currency="USD" />
+                            </div>
+                          }
+                        </div>
+
+                        <div class="rounded-2xl p-2.5" style="background: var(--m3-lavender-bg); color: var(--m3-lavender-fg)">
+                          <div class="text-[10px] font-semibold opacity-80">Tu costo neto</div>
+                          <div class="mt-0.5 text-sm font-bold">
+                            <app-money [minorUnits]="summary.netCostArs" currency="ARS" />
+                          </div>
+                          @if (summary.totalPaidUsd > 0 || summary.totalReimbursedUsd > 0) {
+                            <div class="text-[10px] font-bold">
+                              + <app-money [minorUnits]="summary.netCostUsd" currency="USD" />
+                            </div>
+                          }
+                        </div>
+                      </div>
+
+                      @if (summary.pendingToCollectArs > 0) {
+                        <div
+                          class="rounded-xl px-3 py-2 text-xs flex items-center justify-between"
+                          style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+                        >
+                          <span>Falta cobrar (sobre esperado)</span>
+                          <strong class="tabular-nums">
+                            <app-money [minorUnits]="summary.pendingToCollectArs" currency="ARS" />
+                          </strong>
+                        </div>
+                      }
+
+                      <!-- Prorrateo por categoría -->
+                      @if (summary.categorySharesArs.length > 0) {
+                        <div class="space-y-1.5 pt-1">
+                          <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
+                            Desglose y prorrateo por categoría
+                          </div>
+                          @for (share of summary.categorySharesArs; track share.categoryName) {
+                            <div class="flex items-center justify-between gap-2 text-xs">
+                              <div class="flex items-center gap-2 min-w-0">
+                                <span
+                                  class="h-2.5 w-2.5 rounded-full shrink-0"
+                                  [style.background]="share.color"
+                                ></span>
+                                <span class="truncate font-semibold">{{ share.categoryName }}</span>
+                                <span class="text-[11px]" style="color: var(--m3-on-surface-var)">
+                                  ({{ (share.weight * 100).toFixed(0) }}%)
+                                </span>
+                              </div>
+                              <div class="text-right shrink-0 tabular-nums">
+                                <span class="font-bold">
+                                  <app-money [minorUnits]="share.netMinorUnits" currency="ARS" />
+                                </span>
+                                @if (share.proratedReimbursedMinorUnits > 0) {
+                                  <span class="text-[10px] ml-1" style="color: var(--m3-on-surface-var)">
+                                    (bruto <app-money [minorUnits]="share.paidMinorUnits" currency="ARS" />)
+                                  </span>
+                                }
+                              </div>
+                            </div>
+                          }
                         </div>
                       }
                     </div>
-                  }
-                </div>
 
-                <!-- Detalle expandido (gastos + devoluciones) -->
-                @if (expandedGroupId() === summary.group.id) {
-                  <div
-                    class="px-4 py-3 space-y-3 text-xs"
-                    style="border-top: 1px solid var(--m3-outline); background: var(--m3-surface-low)"
-                  >
-                    @if (summary.transactions.length > 0) {
-                      <div>
-                        <div class="mb-1 font-bold" style="color: var(--m3-on-surface-var)">
-                          Gastos del grupo
-                        </div>
-                        <div class="space-y-1">
-                          @for (tx of summary.transactions; track tx.id) {
-                            <div class="flex items-center justify-between">
-                              <span>{{ tx.date }} · {{ tx.description }}</span>
-                              <strong class="tabular-nums">
-                                <app-money [minorUnits]="tx.amountMinorUnits" [currency]="tx.currency" />
-                              </strong>
+                    <!-- Detalle expandido (gastos + devoluciones) -->
+                    @if (expandedGroupId() === summary.group.id) {
+                      <div
+                        class="px-4 py-3 space-y-3 text-xs"
+                        style="border-top: 1px solid var(--m3-outline); background: var(--m3-surface-low)"
+                      >
+                        @if (summary.group.notes) {
+                          <p class="m-0 text-[11px]" style="color: var(--m3-on-surface-var)">
+                            {{ summary.group.notes }}
+                          </p>
+                        }
+
+                        @if (summary.transactions.length > 0 || summary.purchases.length > 0) {
+                          <div>
+                            <div class="mb-1 font-bold" style="color: var(--m3-on-surface-var)">
+                              Gastos del grupo
                             </div>
-                          }
-                        </div>
+                            <div class="space-y-1">
+                              @for (tx of summary.transactions; track tx.id) {
+                                <div class="flex items-center justify-between gap-2">
+                                  <span class="truncate">{{ tx.date }} · {{ tx.description }}</span>
+                                  <strong class="tabular-nums shrink-0">
+                                    <app-money [minorUnits]="tx.amountMinorUnits" [currency]="tx.currency" />
+                                  </strong>
+                                </div>
+                              }
+                              @for (p of summary.purchases; track p.id) {
+                                <div class="flex items-center justify-between gap-2">
+                                  <span class="truncate">Tarjeta · {{ p.description }} ({{ p.installmentsCount }} cuotas)</span>
+                                  <strong class="tabular-nums shrink-0">
+                                    <app-money [minorUnits]="p.totalAmountMinorUnits" [currency]="p.currency" />
+                                  </strong>
+                                </div>
+                              }
+                            </div>
+                          </div>
+                        }
+
+                        @if (summary.links.length > 0) {
+                          <div>
+                            <div class="mb-1 font-bold" style="color: var(--m3-positive-fg)">
+                              Devoluciones recibidas
+                            </div>
+                            <div class="space-y-1">
+                              @for (l of summary.links; track l.id) {
+                                <div class="flex items-center justify-between gap-2">
+                                  <span class="truncate">{{ l.personName || 'Devolución' }}</span>
+                                  <strong class="tabular-nums shrink-0" style="color: var(--m3-positive-fg)">
+                                    +<app-money [minorUnits]="l.allocatedAmountMinorUnits" currency="ARS" />
+                                  </strong>
+                                </div>
+                              }
+                            </div>
+                          </div>
+                        }
                       </div>
                     }
 
-                    @if (summary.links.length > 0) {
+                    <!-- Acciones del grupo -->
+                    <div
+                      class="px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
+                      style="border-top: 1px solid var(--m3-outline); background: var(--m3-surface-low)"
+                    >
+                      <div class="flex items-center gap-2">
+                        <button
+                          type="button"
+                          (click)="addExpenseToGroup(summary.group)"
+                          class="rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
+                          style="background: var(--m3-surface); color: var(--m3-on-surface)"
+                        >
+                          + Gasto
+                        </button>
+                        <button
+                          type="button"
+                          (click)="openReimbursementForGroup(summary)"
+                          class="rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
+                          style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+                        >
+                          + Devolución
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        (click)="toggleExpand(summary.group.id)"
+                        class="text-xs font-bold bg-transparent border-0 cursor-pointer"
+                        style="color: var(--m3-primary)"
+                      >
+                        {{ expandedGroupId() === summary.group.id ? 'Ocultar detalle' : 'Ver detalle' }}
+                      </button>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+
+            <!-- Sección colapsable de grupos saldados -->
+            @if (settledGroupSummaries().length > 0) {
+              <div class="m3-card overflow-hidden">
+                <button
+                  type="button"
+                  (click)="toggleSettledSection()"
+                  [attr.aria-expanded]="settledSectionExpanded()"
+                  class="w-full p-4 flex items-center justify-between gap-3 text-left bg-transparent border-0 cursor-pointer hover:opacity-90 transition"
+                  style="color: var(--m3-on-surface)"
+                >
+                  <div class="flex items-center gap-3 min-w-0">
+                    <span
+                      class="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl"
+                      style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+                    >
+                      <app-icon name="check-circle" [size]="18" />
+                    </span>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-sm font-bold">Saldados</span>
+                        <span
+                          class="rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums"
+                          style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+                        >
+                          {{ settledGroupSummaries().length }}
+                        </span>
+                      </div>
+                      <div class="mt-0.5 text-[11px]" style="color: var(--m3-on-surface-var)">
+                        {{ settledSectionExpanded() ? 'Tocá para ocultar grupos cerrados' : 'Grupos cerrados · Tocá para ver historial' }}
+                      </div>
+                    </div>
+                  </div>
+
+                  <span
+                    class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-transform duration-200"
+                    [style.transform]="settledSectionExpanded() ? 'rotate(90deg)' : 'rotate(0deg)'"
+                    style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                  >
+                    <app-icon name="chevron-right" [size]="15" />
+                  </span>
+                </button>
+
+                @if (settledSectionExpanded()) {
+                  <div class="divide-y" style="border-top: 1px solid var(--m3-outline); border-color: var(--m3-outline)">
+                    @for (summary of settledGroupSummaries(); track summary.group.id) {
                       <div>
-                        <div class="mb-1 font-bold" style="color: var(--m3-positive-fg)">
-                          Devoluciones recibidas
-                        </div>
-                        <div class="space-y-1">
-                          @for (l of summary.links; track l.id) {
-                            <div class="flex items-center justify-between">
-                              <span>{{ l.personName || 'Devolución' }}</span>
-                              <strong class="tabular-nums" style="color: var(--m3-positive-fg)">
-                                +<app-money [minorUnits]="l.allocatedAmountMinorUnits" currency="ARS" />
-                              </strong>
+                        <!-- Fila minimizada de grupo saldado -->
+                        <button
+                          type="button"
+                          (click)="toggleSettledGroup(summary.group.id)"
+                          [attr.aria-expanded]="isSettledGroupExpanded(summary.group.id)"
+                          class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left bg-transparent border-0 cursor-pointer hover:opacity-90 transition"
+                          style="color: var(--m3-on-surface)"
+                          [title]="isSettledGroupExpanded(summary.group.id) ? 'Minimizar grupo saldado' : 'Ver detalle de grupo saldado'"
+                        >
+                          <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                              <span class="truncate text-sm font-bold">{{ summary.group.name }}</span>
+                              <span
+                                class="rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0"
+                                style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+                              >
+                                Saldado ✓
+                              </span>
                             </div>
-                          }
-                        </div>
+                            <div class="mt-0.5 text-[11px]" style="color: var(--m3-on-surface-var)">
+                              {{ summary.group.date }} · {{ summary.transactions.length + summary.purchases.length }} gastos · {{ summary.links.length }} devoluciones
+                            </div>
+                          </div>
+
+                          <div class="flex items-center gap-2.5 shrink-0">
+                            <div class="text-right">
+                              <div class="text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                                Tu costo neto
+                              </div>
+                              <div class="text-sm font-bold tabular-nums">
+                                <app-money [minorUnits]="summary.netCostArs" currency="ARS" />
+                              </div>
+                              @if (summary.totalPaidUsd > 0 || summary.totalReimbursedUsd > 0) {
+                                <div class="text-[10px] font-bold tabular-nums" style="color: var(--m3-usd-fg)">
+                                  + <app-money [minorUnits]="summary.netCostUsd" currency="USD" />
+                                </div>
+                              }
+                            </div>
+                            <span
+                              class="flex h-6 w-6 items-center justify-center rounded-full transition-transform duration-200"
+                              [style.transform]="isSettledGroupExpanded(summary.group.id) ? 'rotate(90deg)' : 'rotate(0deg)'"
+                              style="background: var(--m3-surface-low); color: var(--m3-on-surface-var)"
+                            >
+                              <app-icon name="chevron-right" [size]="14" />
+                            </span>
+                          </div>
+                        </button>
+
+                        <!-- Detalle completo al expandir el grupo saldado -->
+                        @if (isSettledGroupExpanded(summary.group.id)) {
+                          <div
+                            class="px-4 py-3.5 space-y-3"
+                            style="border-top: 1px solid var(--m3-outline); background: var(--m3-surface-low)"
+                          >
+                            <!-- Métricas Pagado / Recuperado / Costo Neto Real -->
+                            <div class="grid grid-cols-3 gap-2">
+                              <div class="rounded-2xl p-2.5" style="background: var(--m3-surface)">
+                                <div class="text-[10px] font-semibold" style="color: var(--m3-on-surface-var)">
+                                  Pagado
+                                </div>
+                                <div class="mt-0.5 text-sm font-bold">
+                                  <app-money [minorUnits]="summary.totalPaidArs" currency="ARS" />
+                                </div>
+                                @if (summary.totalPaidUsd > 0) {
+                                  <div class="text-[10px] font-bold" style="color: var(--m3-usd-fg)">
+                                    + <app-money [minorUnits]="summary.totalPaidUsd" currency="USD" />
+                                  </div>
+                                }
+                              </div>
+
+                              <div class="rounded-2xl p-2.5" style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)">
+                                <div class="text-[10px] font-semibold opacity-80">Recuperado</div>
+                                <div class="mt-0.5 text-sm font-bold">
+                                  <app-money [minorUnits]="summary.totalReimbursedArs" currency="ARS" />
+                                </div>
+                                @if (summary.totalReimbursedUsd > 0) {
+                                  <div class="text-[10px] font-bold">
+                                    + <app-money [minorUnits]="summary.totalReimbursedUsd" currency="USD" />
+                                  </div>
+                                }
+                              </div>
+
+                              <div class="rounded-2xl p-2.5" style="background: var(--m3-lavender-bg); color: var(--m3-lavender-fg)">
+                                <div class="text-[10px] font-semibold opacity-80">Tu costo neto</div>
+                                <div class="mt-0.5 text-sm font-bold">
+                                  <app-money [minorUnits]="summary.netCostArs" currency="ARS" />
+                                </div>
+                                @if (summary.totalPaidUsd > 0 || summary.totalReimbursedUsd > 0) {
+                                  <div class="text-[10px] font-bold">
+                                    + <app-money [minorUnits]="summary.netCostUsd" currency="USD" />
+                                  </div>
+                                }
+                              </div>
+                            </div>
+
+                            @if (summary.group.notes) {
+                              <p class="m-0 text-[11px]" style="color: var(--m3-on-surface-var)">
+                                {{ summary.group.notes }}
+                              </p>
+                            }
+
+                            <!-- Prorrateo por categoría -->
+                            @if (summary.categorySharesArs.length > 0) {
+                              <div class="space-y-1.5">
+                                <div class="text-[11px] font-semibold" style="color: var(--m3-on-surface-var)">
+                                  Desglose y prorrateo por categoría
+                                </div>
+                                @for (share of summary.categorySharesArs; track share.categoryName) {
+                                  <div class="flex items-center justify-between gap-2 text-xs">
+                                    <div class="flex items-center gap-2 min-w-0">
+                                      <span
+                                        class="h-2.5 w-2.5 rounded-full shrink-0"
+                                        [style.background]="share.color"
+                                      ></span>
+                                      <span class="truncate font-semibold">{{ share.categoryName }}</span>
+                                      <span class="text-[11px]" style="color: var(--m3-on-surface-var)">
+                                        ({{ (share.weight * 100).toFixed(0) }}%)
+                                      </span>
+                                    </div>
+                                    <div class="text-right shrink-0 tabular-nums">
+                                      <span class="font-bold">
+                                        <app-money [minorUnits]="share.netMinorUnits" currency="ARS" />
+                                      </span>
+                                      @if (share.proratedReimbursedMinorUnits > 0) {
+                                        <span class="text-[10px] ml-1" style="color: var(--m3-on-surface-var)">
+                                          (bruto <app-money [minorUnits]="share.paidMinorUnits" currency="ARS" />)
+                                        </span>
+                                      }
+                                    </div>
+                                  </div>
+                                }
+                              </div>
+                            }
+
+                            <!-- Gastos del grupo -->
+                            @if (summary.transactions.length > 0 || summary.purchases.length > 0) {
+                              <div class="text-xs">
+                                <div class="mb-1 font-bold" style="color: var(--m3-on-surface-var)">
+                                  Gastos del grupo
+                                </div>
+                                <div class="space-y-1">
+                                  @for (tx of summary.transactions; track tx.id) {
+                                    <div class="flex items-center justify-between gap-2">
+                                      <span class="truncate">{{ tx.date }} · {{ tx.description }}</span>
+                                      <strong class="tabular-nums shrink-0">
+                                        <app-money [minorUnits]="tx.amountMinorUnits" [currency]="tx.currency" />
+                                      </strong>
+                                    </div>
+                                  }
+                                  @for (p of summary.purchases; track p.id) {
+                                    <div class="flex items-center justify-between gap-2">
+                                      <span class="truncate">Tarjeta · {{ p.description }} ({{ p.installmentsCount }} cuotas)</span>
+                                      <strong class="tabular-nums shrink-0">
+                                        <app-money [minorUnits]="p.totalAmountMinorUnits" [currency]="p.currency" />
+                                      </strong>
+                                    </div>
+                                  }
+                                </div>
+                              </div>
+                            }
+
+                            <!-- Devoluciones recibidas -->
+                            @if (summary.links.length > 0) {
+                              <div class="text-xs">
+                                <div class="mb-1 font-bold" style="color: var(--m3-positive-fg)">
+                                  Devoluciones recibidas
+                                </div>
+                                <div class="space-y-1">
+                                  @for (l of summary.links; track l.id) {
+                                    <div class="flex items-center justify-between gap-2">
+                                      <span class="truncate">{{ l.personName || 'Devolución' }}</span>
+                                      <strong class="tabular-nums shrink-0" style="color: var(--m3-positive-fg)">
+                                        +<app-money [minorUnits]="l.allocatedAmountMinorUnits" currency="ARS" />
+                                      </strong>
+                                    </div>
+                                  }
+                                </div>
+                              </div>
+                            }
+
+                            <!-- Acciones del grupo saldado -->
+                            <div
+                              class="pt-2.5 flex items-center justify-between gap-2 flex-wrap"
+                              style="border-top: 1px solid var(--m3-outline)"
+                            >
+                              <div class="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  (click)="openEditGroup(summary.group)"
+                                  class="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
+                                  style="background: var(--m3-surface); color: var(--m3-on-surface)"
+                                >
+                                  <app-icon name="edit" [size]="12" />
+                                  Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  (click)="openReimbursementForGroup(summary)"
+                                  class="rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
+                                  style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
+                                >
+                                  + Devolución
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                (click)="toggleGroupStatus(summary.group)"
+                                class="rounded-full px-3.5 py-1.5 text-xs font-bold border-0 cursor-pointer"
+                                style="background: var(--m3-amber-bg); color: var(--m3-amber-fg)"
+                              >
+                                Reabrir
+                              </button>
+                            </div>
+                          </div>
+                        }
                       </div>
                     }
                   </div>
                 }
-
-                <!-- Acciones del grupo -->
-                <div
-                  class="px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
-                  style="border-top: 1px solid var(--m3-outline); background: var(--m3-surface-low)"
-                >
-                  <div class="flex items-center gap-2">
-                    <button
-                      type="button"
-                      (click)="addExpenseToGroup(summary.group)"
-                      class="rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
-                      style="background: var(--m3-surface); color: var(--m3-on-surface)"
-                    >
-                      + Gasto
-                    </button>
-                    <button
-                      type="button"
-                      (click)="openReimbursementForGroup(summary)"
-                      class="rounded-full px-3 py-1.5 text-xs font-bold border-0 cursor-pointer"
-                      style="background: var(--m3-positive-bg); color: var(--m3-positive-fg)"
-                    >
-                      + Devolución
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    (click)="toggleExpand(summary.group.id)"
-                    class="text-xs font-bold bg-transparent border-0 cursor-pointer"
-                    style="color: var(--m3-primary)"
-                  >
-                    {{ expandedGroupId() === summary.group.id ? 'Ocultar detalle' : 'Ver detalle' }}
-                  </button>
-                </div>
               </div>
             }
           </div>
@@ -374,7 +705,7 @@ type GroupsTab = 'groups' | 'owed' | 'links';
                       [style.background]="owedBadgeBg(item.kind)"
                       [style.color]="owedBadgeFg(item.kind)"
                     >
-                      {{ item.kind === 'group' ? 'Juntada' : item.kind === 'installment' ? 'Cuota TC' : 'Gasto' }}
+                      {{ item.kind === 'group' ? 'Grupo' : item.kind === 'installment' ? 'Cuota TC' : 'Gasto' }}
                     </span>
                   </div>
                   <div class="mt-0.5 text-[11px]" style="color: var(--m3-on-surface-var)">
@@ -413,7 +744,7 @@ type GroupsTab = 'groups' | 'owed' | 'links';
           <div class="m3-card p-6 text-center space-y-2">
             <p class="text-sm font-bold">Todavía no vinculaste devoluciones</p>
             <p class="text-xs" style="color: var(--m3-on-surface-var)">
-              Usá el botón <strong>Devolución</strong> para asociar un ingreso recibido a un gasto puntual, una cuota de tarjeta o una juntada.
+              Usá el botón <strong>Devolución</strong> para asociar un ingreso recibido a un gasto puntual, una cuota de tarjeta o un grupo compartido.
             </p>
           </div>
         } @else {
@@ -458,9 +789,12 @@ type GroupsTab = 'groups' | 'owed' | 'links';
 export class GroupsComponent {
   readonly store = inject(FinanceStoreService);
   private readonly bottomSheet = inject(MatBottomSheet);
+  private readonly snack = inject(MatSnackBar);
 
   readonly activeTab = signal<GroupsTab>('groups');
   readonly expandedGroupId = signal<string | null>(null);
+  readonly settledSectionExpanded = signal<boolean>(false);
+  readonly expandedSettledIds = signal<Set<string>>(new Set());
 
   readonly groupSummaries = computed<ExpenseGroupSummary[]>(() => {
     const txs = this.store.activeTransactions();
@@ -470,14 +804,15 @@ export class GroupsComponent {
 
     return this.store
       .activeExpenseGroups()
-      .map((g) => computeGroupSummary(g, txs, purchases, links, catMap))
-      .sort((a, b) => {
-        if (a.group.status !== b.group.status) {
-          return a.group.status === 'open' ? -1 : 1;
-        }
-        return b.group.date.localeCompare(a.group.date);
-      });
+      .map((g) => computeGroupSummary(g, txs, purchases, links, catMap));
   });
+
+  readonly partitionedGroupSummaries = computed(() =>
+    partitionExpenseGroupSummaries(this.groupSummaries()),
+  );
+
+  readonly openGroupSummaries = computed(() => this.partitionedGroupSummaries().open);
+  readonly settledGroupSummaries = computed(() => this.partitionedGroupSummaries().settled);
 
   readonly enrichedLinks = computed(() => {
     const txMap = new Map(this.store.activeTransactions().map((t) => [t.id, t]));
@@ -489,7 +824,7 @@ export class GroupsComponent {
       const src = txMap.get(link.reimbursementTransactionId);
       let targetLabel = 'Sin destino';
       if (link.targetGroupId) {
-        targetLabel = `Juntada: ${grpMap.get(link.targetGroupId)?.name ?? 'Grupo'}`;
+        targetLabel = `Grupo: ${grpMap.get(link.targetGroupId)?.name ?? 'Grupo'}`;
       } else if (link.targetTransactionId) {
         targetLabel = `Gasto: ${txMap.get(link.targetTransactionId)?.description ?? 'Movimiento'}`;
       } else if (link.targetCardInstallmentId) {
@@ -512,6 +847,46 @@ export class GroupsComponent {
 
   toggleExpand(groupId: string): void {
     this.expandedGroupId.set(this.expandedGroupId() === groupId ? null : groupId);
+  }
+
+  toggleSettledSection(): void {
+    this.settledSectionExpanded.update((open) => !open);
+  }
+
+  isSettledGroupExpanded(groupId: string): boolean {
+    return this.expandedSettledIds().has(groupId);
+  }
+
+  toggleSettledGroup(groupId: string): void {
+    const next = new Set(this.expandedSettledIds());
+    if (next.has(groupId)) next.delete(groupId);
+    else next.add(groupId);
+    this.expandedSettledIds.set(next);
+  }
+
+  async toggleGroupStatus(group: ExpenseGroup): Promise<void> {
+    const settling = group.status === 'open';
+    if (settling && this.expandedGroupId() === group.id) {
+      this.expandedGroupId.set(null);
+    }
+    if (!settling && this.expandedSettledIds().has(group.id)) {
+      const next = new Set(this.expandedSettledIds());
+      next.delete(group.id);
+      this.expandedSettledIds.set(next);
+    }
+
+    await this.store.toggleExpenseGroupStatus(group.id);
+
+    if (settling) {
+      const ref = this.snack.open(`"${group.name}" pasó a Saldados`, 'Deshacer', {
+        duration: 4000,
+      });
+      ref.onAction().subscribe(() => {
+        void this.store.toggleExpenseGroupStatus(group.id);
+      });
+    } else {
+      this.snack.open(`"${group.name}" reabierto`, 'OK', { duration: 2200 });
+    }
   }
 
   owedBadgeBg(kind: OwedToMeItem['kind']): string {

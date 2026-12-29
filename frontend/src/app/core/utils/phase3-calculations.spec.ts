@@ -13,6 +13,7 @@ import {
   computeGroupSummary,
   computeMonthlyEvolution,
   computeOwedToMeItems,
+  partitionExpenseGroupSummaries,
 } from './phase3-calculations';
 
 const NOW = '2026-11-30T12:00:00.000Z';
@@ -326,5 +327,70 @@ describe('phase3-calculations', () => {
     expect(evolutionNet[0].outNetMinorUnits).toBe(10000000);
     expect(evolutionNet[0].balanceMinorUnits).toBe(90000000);
     expect(evolutionNet[0].savingsRatePct).toBeCloseTo(90, 2);
+  });
+
+  it('partitions expense group summaries into open and settled lists ordered newest first', () => {
+    const groups: ExpenseGroup[] = [
+      {
+        ...meta,
+        id: 'grp-settled-old',
+        name: 'Asado Octubre',
+        date: '2026-10-12',
+        status: 'settled',
+        expectedReimbursementMinorUnits: null,
+        notes: null,
+        updatedAtUtc: '2026-10-15T10:00:00.000Z',
+      },
+      {
+        ...meta,
+        id: 'grp-open-old',
+        name: 'Birras Noviembre',
+        date: '2026-11-05',
+        status: 'open',
+        expectedReimbursementMinorUnits: null,
+        notes: null,
+        createdAtUtc: '2026-11-05T10:00:00.000Z',
+      },
+      {
+        ...meta,
+        id: 'grp-settled-new-a',
+        name: 'Padel Mismo Dia A',
+        date: '2026-11-20',
+        status: 'settled',
+        expectedReimbursementMinorUnits: null,
+        notes: null,
+        updatedAtUtc: '2026-11-21T10:00:00.000Z',
+      },
+      {
+        ...meta,
+        id: 'grp-settled-new-b',
+        name: 'Padel Mismo Dia B',
+        date: '2026-11-20',
+        status: 'settled',
+        expectedReimbursementMinorUnits: null,
+        notes: null,
+        updatedAtUtc: '2026-11-22T10:00:00.000Z',
+      },
+      {
+        ...meta,
+        id: 'grp-open-new',
+        name: 'Viaje Diciembre',
+        date: '2026-12-01',
+        status: 'open',
+        expectedReimbursementMinorUnits: null,
+        notes: null,
+        createdAtUtc: '2026-12-01T10:00:00.000Z',
+      },
+    ];
+
+    const summaries = groups.map((g) => computeGroupSummary(g, [], [], [], categoriesMap));
+    const partitioned = partitionExpenseGroupSummaries(summaries);
+
+    expect(partitioned.open.map((s) => s.group.id)).toEqual(['grp-open-new', 'grp-open-old']);
+    expect(partitioned.settled.map((s) => s.group.id)).toEqual([
+      'grp-settled-new-b',
+      'grp-settled-new-a',
+      'grp-settled-old',
+    ]);
   });
 });

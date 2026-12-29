@@ -319,13 +319,13 @@ export interface TransactionSheetData {
           </div>
         }
 
-        <!-- Opciones de Juntada / Devolución (solo para Salidas) -->
+        <!-- Opciones de Grupo compartido / Devolución (solo para Salidas) -->
         @if (type() === 'out') {
           <div class="space-y-2.5">
             @if (availableGroups().length > 0) {
               <div>
                 <label class="mb-1.5 block text-xs font-semibold" style="color: var(--m3-on-surface-var)">
-                  Asociar a Juntada / Grupo (opcional)
+                  Asociar a grupo compartido (opcional)
                 </label>
                 <div class="flex flex-wrap gap-1.5">
                   <button

@@ -44,7 +44,7 @@ import { AppIconComponent } from '../../shared/components/app-icon.component';
       </a>
 
       <a
-        routerLink="/juntadas"
+        routerLink="/compartidos"
         class="m3-card p-4 block no-underline transition active:scale-[0.98]"
         style="color: var(--m3-on-surface)"
       >
@@ -54,7 +54,7 @@ import { AppIconComponent } from '../../shared/components/app-icon.component';
         >
           <app-icon name="users" [size]="20" />
         </div>
-        <div class="text-sm font-bold">Juntadas & Me deben</div>
+        <div class="text-sm font-bold">Compartidos & Me deben</div>
         <p class="mt-1 text-xs leading-snug" style="color: var(--m3-on-surface-var)">
           Gastos compartidos, devoluciones linkeadas y costo neto real.
         </p>

@@ -35,7 +35,7 @@ interface DonutSegment {
         <div>
           <h1 class="text-xl md:text-2xl font-bold tracking-tight">Estadísticas</h1>
           <p class="text-xs md:text-sm" style="color: var(--m3-on-surface-var)">
-            Análisis mensual en modo Bruto vs. Neto (prorrateando devoluciones de juntadas) y evolución histórica.
+            Análisis mensual en modo Bruto vs. Neto (prorrateando devoluciones de grupos compartidos) y evolución histórica.
           </p>
         </div>
 

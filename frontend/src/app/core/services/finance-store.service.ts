@@ -345,6 +345,10 @@ export class FinanceStoreService {
     this.activeExpenseGroups().filter((g) => g.status === 'open'),
   );
 
+  readonly settledExpenseGroups = computed(() =>
+    this.activeExpenseGroups().filter((g) => g.status === 'settled'),
+  );
+
   readonly expenseGroupsMap = computed(() => new Map(this.expenseGroups().map((g) => [g.id, g])));
 
   readonly activeReimbursementLinks = computed(() =>

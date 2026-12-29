@@ -95,7 +95,7 @@ export interface LiquidityPoint {
 }
 
 /**
- * Calcula el resumen completo de un Grupo / Juntada, incluyendo el desglose por categoría
+ * Calcula el resumen completo de un Grupo compartido, incluyendo el desglose por categoría
  * y el prorrateo automático de las devoluciones recibidas para el grupo.
  */
 export function computeGroupSummary(
@@ -210,6 +210,43 @@ export function computeGroupSummary(
   };
 }
 
+export interface PartitionedExpenseGroupSummaries {
+  open: ExpenseGroupSummary[];
+  settled: ExpenseGroupSummary[];
+}
+
+/**
+ * Separa los resúmenes de grupos compartidos en abiertos y saldados,
+ * ordenando cada lista de más reciente a más antigua.
+ */
+export function partitionExpenseGroupSummaries(
+  summaries: ExpenseGroupSummary[],
+): PartitionedExpenseGroupSummaries {
+  const open: ExpenseGroupSummary[] = [];
+  const settled: ExpenseGroupSummary[] = [];
+
+  for (const summary of summaries) {
+    if (summary.group.status === 'settled') {
+      settled.push(summary);
+    } else {
+      open.push(summary);
+    }
+  }
+
+  open.sort(
+    (a, b) =>
+      b.group.date.localeCompare(a.group.date) ||
+      b.group.createdAtUtc.localeCompare(a.group.createdAtUtc),
+  );
+  settled.sort(
+    (a, b) =>
+      b.group.date.localeCompare(a.group.date) ||
+      b.group.updatedAtUtc.localeCompare(a.group.updatedAtUtc),
+  );
+
+  return { open, settled };
+}
+
 /**
  * Construye la lista unificada "Me deben": gastos esperando devolución, cuotas reembolsables
  * y grupos abiertos con reembolso esperado pendiente.
@@ -310,7 +347,7 @@ export function computeOwedToMeItems(
       kind: 'group',
       id: `group:${group.id}`,
       title: group.name,
-      subtitle: `Juntada / Grupo · ${group.date}`,
+      subtitle: `Grupo compartido · ${group.date}`,
       date: group.date,
       currency: 'ARS',
       paidMinorUnits: group.expectedReimbursementMinorUnits,

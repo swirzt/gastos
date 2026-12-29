@@ -87,7 +87,7 @@ export interface ReimbursementLinkSheetData {
               [style.background]="targetKind() === 'group' ? 'var(--m3-lavender-bg)' : 'transparent'"
               [style.color]="targetKind() === 'group' ? 'var(--m3-lavender-fg)' : 'var(--m3-on-surface-var)'"
             >
-              Juntada
+              Grupo
             </button>
             <button
               type="button"
@@ -117,9 +117,20 @@ export interface ReimbursementLinkSheetData {
               class="w-full rounded-2xl px-3 py-2.5 text-xs font-semibold outline-none"
               style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
             >
-              <option value="">Seleccioná una juntada / grupo...</option>
-              @for (g of store.activeExpenseGroups(); track g.id) {
-                <option [value]="g.id">{{ g.name }} ({{ g.date }})</option>
+              <option value="">Seleccioná un grupo compartido...</option>
+              @if (store.openExpenseGroups().length > 0) {
+                <optgroup label="Abiertos">
+                  @for (g of store.openExpenseGroups(); track g.id) {
+                    <option [value]="g.id">{{ g.name }} ({{ g.date }})</option>
+                  }
+                </optgroup>
+              }
+              @if (store.settledExpenseGroups().length > 0) {
+                <optgroup label="Saldados">
+                  @for (g of store.settledExpenseGroups(); track g.id) {
+                    <option [value]="g.id">{{ g.name }} ({{ g.date }}) · Saldado</option>
+                  }
+                </optgroup>
               }
             </select>
           } @else if (targetKind() === 'transaction') {
@@ -270,7 +281,7 @@ export interface ReimbursementLinkSheetData {
                 required
                 [ngModel]="description()"
                 (ngModelChange)="description.set($event)"
-                placeholder="Ej: Parte Valen juntada..."
+                placeholder="Ej: Parte Valen regalo recibida..."
                 class="w-full rounded-2xl px-3.5 py-2.5 text-xs font-medium outline-none"
                 style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
               />

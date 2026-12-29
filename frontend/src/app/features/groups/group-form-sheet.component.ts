@@ -28,7 +28,7 @@ export interface GroupFormSheetData {
 
       <div class="mb-4 flex items-center justify-between">
         <h2 class="text-base font-bold" style="color: var(--m3-on-surface)">
-          {{ isEdit ? 'Editar juntada / grupo' : 'Nueva juntada / grupo' }}
+          {{ isEdit ? 'Editar grupo' : 'Nuevo grupo compartido' }}
         </h2>
         <div class="flex items-center gap-1">
           @if (isEdit) {
@@ -56,7 +56,7 @@ export interface GroupFormSheetData {
       <form (ngSubmit)="onSubmit()" class="space-y-4">
         <div>
           <label class="mb-1 block text-xs font-semibold" style="color: var(--m3-on-surface-var)">
-            Nombre del evento / juntada
+            Nombre del grupo / gasto compartido
           </label>
           <input
             type="text"
@@ -64,7 +64,7 @@ export interface GroupFormSheetData {
             required
             [ngModel]="name()"
             (ngModelChange)="name.set($event)"
-            placeholder="Ej: Juntada Padel + Asado, Viaje VGB..."
+            placeholder="Ej: Regalo recibida, Asado y padel, Viaje VGB..."
             class="w-full rounded-2xl px-3.5 py-2.5 text-sm font-medium outline-none"
             style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
             autofocus
@@ -146,7 +146,7 @@ export interface GroupFormSheetData {
           class="w-full rounded-full py-3.5 text-sm font-bold border-0 cursor-pointer disabled:opacity-40"
           style="background: var(--m3-primary); color: var(--m3-primary-fg)"
         >
-          {{ isEdit ? 'Guardar cambios' : 'Crear juntada / grupo' }}
+          {{ isEdit ? 'Guardar cambios' : 'Crear grupo' }}
         </button>
       </form>
     </div>
@@ -190,7 +190,7 @@ export class GroupFormSheetComponent {
         exp != null && Number(exp) > 0 ? toMinorUnits(Number(exp)) : null,
       notes: this.notes(),
     });
-    this.snack.open(this.isEdit ? 'Grupo actualizado' : 'Juntada creada', 'OK', { duration: 2200 });
+    this.snack.open(this.isEdit ? 'Grupo actualizado' : 'Grupo creado', 'OK', { duration: 2200 });
     this.sheetRef.dismiss(true);
   }
 

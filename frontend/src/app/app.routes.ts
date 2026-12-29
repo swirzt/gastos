@@ -36,9 +36,14 @@ export const routes: Routes = [
           import('./features/fixed/fixed.component').then((m) => m.FixedComponent),
       },
       {
-        path: 'juntadas',
+        path: 'compartidos',
         loadComponent: () =>
           import('./features/groups/groups.component').then((m) => m.GroupsComponent),
+      },
+      {
+        path: 'juntadas',
+        redirectTo: 'compartidos',
+        pathMatch: 'full',
       },
       {
         path: 'estadisticas',
