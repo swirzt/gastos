@@ -12,6 +12,7 @@ import {
   type FixedExpense,
   type FixedGroup,
   generateId,
+  LOCAL_USER_ID,
   type Origin,
   type Reconciliation,
   type ReimbursementLink,
@@ -31,6 +32,8 @@ export interface SyncSessionState {
   email: string | null;
   displayName: string | null;
   lastSyncedAtUtc: string | null;
+  lastSyncedUserId?: string | null;
+  lastSyncedApiBaseUrl?: string | null;
 }
 
 interface AuthResponse {
@@ -83,7 +86,42 @@ const DEFAULT_SESSION: SyncSessionState = {
   email: null,
   displayName: null,
   lastSyncedAtUtc: null,
+  lastSyncedUserId: null,
+  lastSyncedApiBaseUrl: null,
 };
+
+export type IncomingMergeAction = 'apply_and_count' | 'sync_user_id_only' | 'skip';
+
+/**
+ * Decide cómo aplicar un registro recibido en /api/sync/pull respecto del estado local.
+ * - Solo cuenta como recibido si no existía localmente o si trae un updatedAtUtc estrictamente más nuevo.
+ * - Si tiene el mismo timestamp pero en local seguía con LOCAL_USER_ID (eco del push propio), actualiza
+ *   el registro para reflejar el userId real del servidor sin contarlo como recibido.
+ */
+export function classifyIncomingEntity(
+  local: Pick<BaseEntity, 'updatedAtUtc' | 'userId'> | undefined,
+  incoming: Pick<BaseEntity, 'updatedAtUtc' | 'userId'>,
+): IncomingMergeAction {
+  if (!local) return 'apply_and_count';
+
+  const incomingMs = Date.parse(incoming.updatedAtUtc);
+  const localMs = Date.parse(local.updatedAtUtc);
+  const hasValidMs = Number.isFinite(incomingMs) && Number.isFinite(localMs);
+
+  const isNewer = hasValidMs
+    ? incomingMs > localMs
+    : incoming.updatedAtUtc > local.updatedAtUtc;
+  if (isNewer) return 'apply_and_count';
+
+  const isSameTimestamp = hasValidMs
+    ? incomingMs === localMs
+    : incoming.updatedAtUtc === local.updatedAtUtc;
+  if (isSameTimestamp && local.userId === LOCAL_USER_ID && incoming.userId !== LOCAL_USER_ID) {
+    return 'sync_user_id_only';
+  }
+
+  return 'skip';
+}
 
 @Injectable({ providedIn: 'root' })
 export class SyncService {
@@ -211,14 +249,7 @@ export class SyncService {
       this.lastError.set(err instanceof Error ? err.message : 'No se pudo crear la cuenta');
       throw err;
     }
-    this.saveSession({
-      ...this.session(),
-      accessToken: res.accessToken,
-      expiresAtUtc: res.expiresAtUtc,
-      userId: res.userId,
-      email: res.email,
-      displayName: res.displayName,
-    });
+    this.applyAuthResponse(res);
   }
 
   async login(email: string, password: string): Promise<void> {
@@ -233,21 +264,42 @@ export class SyncService {
       this.lastError.set(err instanceof Error ? err.message : 'No se pudo iniciar sesión');
       throw err;
     }
+    this.applyAuthResponse(res);
+  }
+
+  private applyAuthResponse(res: AuthResponse): void {
+    const current = this.session();
+    const prevSyncUserId = current.lastSyncedUserId ?? current.userId;
+    const prevSyncApiBaseUrl = current.lastSyncedApiBaseUrl ?? current.apiBaseUrl;
+    const keepLastSync =
+      Boolean(current.lastSyncedAtUtc) &&
+      prevSyncUserId === res.userId &&
+      prevSyncApiBaseUrl === current.apiBaseUrl;
+
     this.saveSession({
-      ...this.session(),
+      ...current,
       accessToken: res.accessToken,
       expiresAtUtc: res.expiresAtUtc,
       userId: res.userId,
       email: res.email,
       displayName: res.displayName,
+      lastSyncedAtUtc: keepLastSync ? current.lastSyncedAtUtc : null,
+      lastSyncedUserId: keepLastSync ? res.userId : null,
+      lastSyncedApiBaseUrl: keepLastSync ? current.apiBaseUrl : null,
     });
   }
 
   logout(): void {
     const current = this.session();
+    const hasLastSync = Boolean(current.lastSyncedAtUtc);
     this.saveSession({
       ...DEFAULT_SESSION,
       apiBaseUrl: current.apiBaseUrl,
+      lastSyncedAtUtc: current.lastSyncedAtUtc,
+      lastSyncedUserId: hasLastSync ? (current.lastSyncedUserId ?? current.userId) : null,
+      lastSyncedApiBaseUrl: hasLastSync
+        ? (current.lastSyncedApiBaseUrl ?? current.apiBaseUrl)
+        : null,
     });
     this.lastSummary.set(null);
     this.lastError.set(null);
@@ -343,7 +395,15 @@ export class SyncService {
       }
 
       // 2. PULL incremental (o completo si fullPull = true)
-      const since = fullPull ? null : this.session().lastSyncedAtUtc;
+      const currentSession = this.session();
+      const canIncremental =
+        !fullPull &&
+        Boolean(currentSession.lastSyncedAtUtc) &&
+        (currentSession.lastSyncedUserId == null ||
+          currentSession.lastSyncedUserId === currentSession.userId) &&
+        (currentSession.lastSyncedApiBaseUrl == null ||
+          currentSession.lastSyncedApiBaseUrl === currentSession.apiBaseUrl);
+      const since = canIncremental ? currentSession.lastSyncedAtUtc : null;
       const query = since ? `?sinceUtc=${encodeURIComponent(since)}` : '';
       const pullRes = await this.fetchJson<SyncPullResponse>(`/api/sync/pull${query}`, {
         method: 'GET',
@@ -352,9 +412,12 @@ export class SyncService {
       const mergedCount = await this.mergePullResponse(pullRes, fullPull);
       await deduplicateLocalCatalogs(true);
 
+      const latestSession = this.session();
       this.saveSession({
-        ...this.session(),
+        ...latestSession,
         lastSyncedAtUtc: pullRes.serverTimeUtc,
+        lastSyncedUserId: latestSession.userId,
+        lastSyncedApiBaseUrl: latestSession.apiBaseUrl,
       });
 
       this.lastSummary.set(
@@ -400,16 +463,12 @@ export class SyncService {
       if (!incoming?.length) return;
       for (const row of incoming) {
         const local = await table.get(row.id);
-        const incomingMs = Date.parse(row.updatedAtUtc);
-        const localMs = local ? Date.parse(local.updatedAtUtc) : -Infinity;
-        const isNewerOrEqual =
-          !local ||
-          (Number.isFinite(incomingMs) && Number.isFinite(localMs)
-            ? incomingMs >= localMs
-            : row.updatedAtUtc >= local.updatedAtUtc);
-        if (isNewerOrEqual) {
+        const action = classifyIncomingEntity(local, row);
+        if (action === 'apply_and_count') {
           await table.put(row);
           merged++;
+        } else if (action === 'sync_user_id_only') {
+          await table.put(row);
         }
       }
     };
