@@ -11,12 +11,14 @@ import {
   fromMinorUnits,
   getCardDatesForMonth,
   PASTEL_SWATCHES,
+  SHORT_MONTH_NAMES,
   toMinorUnits,
   toNullableNumber,
 } from '../../core/models/finance.models';
 import { FinanceStoreService } from '../../core/services/finance-store.service';
 import {
   addMonths,
+  compareYearMonth,
   getFixedChargeDatesInStatement,
   getStatementBillingWindow,
 } from '../../core/utils/phase2-calculations';
@@ -339,6 +341,174 @@ export interface FixedExpenseSheetData {
           </div>
         }
 
+        <!-- Vigencia (Desde / Hasta) -->
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <!-- Aplica desde -->
+          <div>
+            <div class="mb-1 flex items-center justify-between">
+              <label class="text-xs font-semibold" style="color: var(--m3-on-surface-var)">
+                Aplica desde
+              </label>
+              @if (hasStart()) {
+                <button
+                  type="button"
+                  (click)="clearStart()"
+                  class="text-[11px] font-bold bg-transparent border-0 cursor-pointer"
+                  style="color: var(--m3-on-surface-var)"
+                >
+                  Sin límite
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  (click)="enableStart()"
+                  class="text-[11px] font-bold bg-transparent border-0 cursor-pointer"
+                  style="color: var(--m3-primary)"
+                >
+                  + Definir inicio
+                </button>
+              }
+            </div>
+
+            @if (hasStart()) {
+              @if (frequency() === 'monthly') {
+                <div class="grid grid-cols-2 gap-1.5">
+                  <select
+                    name="startMonth"
+                    [ngModel]="startMonth()"
+                    (ngModelChange)="startMonth.set(+$event)"
+                    class="rounded-2xl px-2.5 py-2 text-xs font-semibold outline-none"
+                    style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                  >
+                    @for (m of monthOptions; track m.value) {
+                      <option [value]="m.value">{{ m.label }}</option>
+                    }
+                  </select>
+                  <input
+                    type="number"
+                    min="2000"
+                    max="2100"
+                    name="startYear"
+                    [ngModel]="startYearInput()"
+                    (ngModelChange)="startYearInput.set(parseNullable($event))"
+                    [placeholder]="String(currentYear)"
+                    class="rounded-2xl px-2.5 py-2 text-xs font-semibold tabular-nums outline-none"
+                    style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                  />
+                </div>
+              } @else {
+                <input
+                  type="number"
+                  min="2000"
+                  max="2100"
+                  name="startYearAnnual"
+                  [ngModel]="startYearInput()"
+                  (ngModelChange)="startYearInput.set(parseNullable($event))"
+                  [placeholder]="String(currentYear)"
+                  class="w-full rounded-2xl px-3 py-2 text-xs font-semibold tabular-nums outline-none"
+                  style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                />
+              }
+            } @else {
+              <button
+                type="button"
+                (click)="enableStart()"
+                class="w-full rounded-2xl px-3 py-2 text-left text-xs font-medium cursor-pointer"
+                style="background: var(--m3-surface-low); color: var(--m3-on-surface-var); border: 1px dashed var(--m3-outline)"
+              >
+                Sin límite (todos los períodos)
+              </button>
+            }
+          </div>
+
+          <!-- Hasta (opcional) -->
+          <div>
+            <div class="mb-1 flex items-center justify-between">
+              <label class="text-xs font-semibold" style="color: var(--m3-on-surface-var)">
+                Hasta (opcional)
+              </label>
+              @if (hasEnd()) {
+                <button
+                  type="button"
+                  (click)="clearEnd()"
+                  class="text-[11px] font-bold bg-transparent border-0 cursor-pointer"
+                  style="color: var(--m3-on-surface-var)"
+                >
+                  Quitar
+                </button>
+              } @else {
+                <button
+                  type="button"
+                  (click)="enableEnd()"
+                  class="text-[11px] font-bold bg-transparent border-0 cursor-pointer"
+                  style="color: var(--m3-primary)"
+                >
+                  + Definir fin
+                </button>
+              }
+            </div>
+
+            @if (hasEnd()) {
+              @if (frequency() === 'monthly') {
+                <div class="grid grid-cols-2 gap-1.5">
+                  <select
+                    name="endMonth"
+                    [ngModel]="endMonth()"
+                    (ngModelChange)="endMonth.set(+$event)"
+                    class="rounded-2xl px-2.5 py-2 text-xs font-semibold outline-none"
+                    style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                  >
+                    @for (m of monthOptions; track m.value) {
+                      <option [value]="m.value">{{ m.label }}</option>
+                    }
+                  </select>
+                  <input
+                    type="number"
+                    min="2000"
+                    max="2100"
+                    name="endYear"
+                    [ngModel]="endYearInput()"
+                    (ngModelChange)="endYearInput.set(parseNullable($event))"
+                    [placeholder]="String(currentYear)"
+                    class="rounded-2xl px-2.5 py-2 text-xs font-semibold tabular-nums outline-none"
+                    style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                  />
+                </div>
+              } @else {
+                <input
+                  type="number"
+                  min="2000"
+                  max="2100"
+                  name="endYearAnnual"
+                  [ngModel]="endYearInput()"
+                  (ngModelChange)="endYearInput.set(parseNullable($event))"
+                  [placeholder]="String(currentYear)"
+                  class="w-full rounded-2xl px-3 py-2 text-xs font-semibold tabular-nums outline-none"
+                  style="background: var(--m3-surface-low); color: var(--m3-on-surface); border: 1px solid var(--m3-outline)"
+                />
+              }
+            } @else {
+              <button
+                type="button"
+                (click)="enableEnd()"
+                class="w-full rounded-2xl px-3 py-2 text-left text-xs font-medium cursor-pointer"
+                style="background: var(--m3-surface-low); color: var(--m3-on-surface-var); border: 1px dashed var(--m3-outline)"
+              >
+                Sin fecha de fin
+              </button>
+            }
+          </div>
+        </div>
+
+        @if (validityRangeError(); as err) {
+          <div
+            class="rounded-2xl px-3.5 py-2 text-xs font-semibold"
+            style="background: var(--m3-negative-bg); color: var(--m3-negative-fg)"
+          >
+            {{ err }}
+          </div>
+        }
+
         <!-- Notas de referencia -->
         <div>
           <label class="mb-1 block text-xs font-semibold" style="color: var(--m3-on-surface-var)">
@@ -397,6 +567,11 @@ export class FixedExpenseSheetComponent {
   });
 
   readonly isEdit = Boolean(this.data?.expense);
+  private readonly now = new Date();
+  readonly currentYear = this.now.getFullYear();
+  readonly currentMonth = this.now.getMonth() + 1;
+  readonly String = String;
+  readonly monthOptions = SHORT_MONTH_NAMES.map((label, idx) => ({ value: idx + 1, label }));
 
   readonly name = signal<string>(this.data?.expense?.name ?? '');
   readonly frequency = signal<FixedFrequency>(
@@ -435,6 +610,22 @@ export class FixedExpenseSheetComponent {
   );
   readonly dueDayInput = signal<number | null>(this.data?.expense?.dueDay ?? null);
 
+  readonly hasStart = signal<boolean>(
+    this.isEdit ? this.data?.expense?.startYear != null : true,
+  );
+  readonly startYearInput = signal<number | null>(
+    this.data?.expense?.startYear ?? this.currentYear,
+  );
+  readonly startMonth = signal<number>(this.data?.expense?.startMonth ?? this.currentMonth);
+
+  readonly hasEnd = signal<boolean>(this.data?.expense?.endYear != null);
+  readonly endYearInput = signal<number | null>(
+    this.data?.expense?.endYear ?? this.data?.expense?.startYear ?? this.currentYear,
+  );
+  readonly endMonth = signal<number>(
+    this.data?.expense?.endMonth ?? this.data?.expense?.startMonth ?? this.currentMonth,
+  );
+
   parseNullable(val: unknown): number | null {
     return toNullableNumber(val);
   }
@@ -444,9 +635,38 @@ export class FixedExpenseSheetComponent {
   readonly addingGroup = signal<boolean>(false);
   readonly newGroupName = signal<string>('');
 
+  readonly validityRangeError = computed<string | null>(() => {
+    const startYear = this.hasStart() ? this.startYearInput() : null;
+    const endYear = this.hasEnd() ? this.endYearInput() : null;
+
+    if (this.hasStart() && (startYear == null || startYear < 1900 || startYear > 2200)) {
+      return 'Ingresá un año de inicio válido.';
+    }
+    if (this.hasEnd() && (endYear == null || endYear < 1900 || endYear > 2200)) {
+      return 'Ingresá un año de fin válido.';
+    }
+    if (startYear != null && endYear != null) {
+      if (this.frequency() === 'annual') {
+        if (Math.floor(endYear) < Math.floor(startYear)) {
+          return 'El año de fin no puede ser anterior al año de inicio.';
+        }
+      } else {
+        const cmp = compareYearMonth(
+          { year: Math.floor(endYear), month: this.endMonth() },
+          { year: Math.floor(startYear), month: this.startMonth() },
+        );
+        if (cmp < 0) {
+          return 'La fecha de fin no puede ser anterior a la fecha de inicio.';
+        }
+      }
+    }
+    return null;
+  });
+
   readonly canSubmit = computed(() => {
     if (!this.name().trim()) return false;
     if (this.paymentMode() === 'credit_card' && !this.creditCardId()) return false;
+    if (this.validityRangeError()) return false;
     return true;
   });
 
@@ -458,8 +678,14 @@ export class FixedExpenseSheetComponent {
     const card = this.store.creditCardsMap().get(cardId);
     if (!card) return null;
 
-    const now = new Date();
-    const curr = { year: now.getFullYear(), month: now.getMonth() + 1 };
+    const currentYm = { year: this.currentYear, month: this.currentMonth };
+    const startY = this.hasStart() ? this.startYearInput() : null;
+    const startYm =
+      startY != null && startY >= 1900 && startY <= 2200
+        ? { year: Math.floor(startY), month: this.startMonth() }
+        : null;
+    const curr =
+      startYm && compareYearMonth(startYm, currentYm) > 0 ? startYm : currentYm;
     const next = addMonths(curr.year, curr.month, 1);
     const currHits = getFixedChargeDatesInStatement(card, curr.year, curr.month, day);
     const nextHits = getFixedChargeDatesInStatement(card, next.year, next.month, day);
@@ -481,6 +707,38 @@ export class FixedExpenseSheetComponent {
       summary: `${currLabel} (${currWin.startInclusive.shortLabel}–${currWin.endInclusive.shortLabel}): ${fmtHits(currHits)} · ${nextLabel}: ${fmtHits(nextHits)}.`,
     };
   });
+
+  enableStart(): void {
+    if (this.startYearInput() == null) {
+      this.startYearInput.set(this.currentYear);
+    }
+    this.hasStart.set(true);
+  }
+
+  clearStart(): void {
+    this.hasStart.set(false);
+  }
+
+  enableEnd(): void {
+    if (!this.hasEnd()) {
+      const baseYear =
+        this.hasStart() && this.startYearInput() != null
+          ? this.startYearInput()!
+          : this.currentYear;
+      const baseMonth = this.hasStart() ? this.startMonth() : this.currentMonth;
+      if (this.data?.expense?.endYear == null) {
+        this.endYearInput.set(baseYear);
+        this.endMonth.set(baseMonth);
+      } else if (this.endYearInput() == null) {
+        this.endYearInput.set(baseYear);
+      }
+      this.hasEnd.set(true);
+    }
+  }
+
+  clearEnd(): void {
+    this.hasEnd.set(false);
+  }
 
   setAnnual(): void {
     this.frequency.set('annual');
@@ -515,6 +773,12 @@ export class FixedExpenseSheetComponent {
     if (!this.canSubmit()) return;
     const amt = this.defaultAmountInput();
     const due = this.dueDayInput();
+    const isAnnual = this.frequency() === 'annual';
+    const startYear = this.hasStart() && this.startYearInput() != null ? Math.floor(this.startYearInput()!) : null;
+    const startMonth = !isAnnual && startYear != null ? this.startMonth() : null;
+    const endYear = this.hasEnd() && this.endYearInput() != null ? Math.floor(this.endYearInput()!) : null;
+    const endMonth = !isAnnual && endYear != null ? this.endMonth() : null;
+
     await this.store.saveFixedExpense({
       id: this.data?.expense?.id,
       name: this.name(),
@@ -527,6 +791,10 @@ export class FixedExpenseSheetComponent {
       creditCardId: this.creditCardId(),
       dueDay: due != null && Number(due) > 0 ? Number(due) : null,
       defaultAmountMinorUnits: amt != null && Number(amt) > 0 ? toMinorUnits(Number(amt)) : null,
+      startYear,
+      startMonth,
+      endYear,
+      endMonth,
       notes: this.notes(),
       active: this.active(),
     });

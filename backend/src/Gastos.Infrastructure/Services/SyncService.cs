@@ -209,7 +209,8 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
                 x.PaymentMode == FixedPaymentMode.CreditCard ? "credit_card" : "direct",
                 x.DefaultCategoryId, x.DefaultOriginId, x.CreditCardId, x.DueDay,
                 x.DefaultAmountMinorUnits, x.Notes, x.Active,
-                x.CreatedAtUtc, x.UpdatedAtUtc, x.DeletedAtUtc))
+                x.CreatedAtUtc, x.UpdatedAtUtc, x.DeletedAtUtc,
+                x.StartYear, x.StartMonth, x.EndYear, x.EndMonth))
             .ToList();
 
         var fixedEntries = (await Filter(db.FixedEntries).ToListAsync(ct))
@@ -545,6 +546,15 @@ public sealed class SyncService(GastosDbContext db) : ISyncService
         entity.CreditCardId = dto.CreditCardId;
         entity.DueDay = dto.DueDay;
         entity.DefaultAmountMinorUnits = dto.DefaultAmountMinorUnits;
+        var isAnnual = entity.Frequency == FixedFrequency.Annual;
+        entity.StartYear = dto.StartYear is >= 1900 and <= 2200 ? dto.StartYear : null;
+        entity.StartMonth = !isAnnual && entity.StartYear.HasValue && dto.StartMonth is >= 1 and <= 12
+            ? dto.StartMonth
+            : null;
+        entity.EndYear = dto.EndYear is >= 1900 and <= 2200 ? dto.EndYear : null;
+        entity.EndMonth = !isAnnual && entity.EndYear.HasValue && dto.EndMonth is >= 1 and <= 12
+            ? dto.EndMonth
+            : null;
         entity.Notes = dto.Notes;
         entity.Active = dto.Active;
         entity.CreatedAtUtc = EnsureUtc(dto.CreatedAtUtc);

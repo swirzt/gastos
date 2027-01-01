@@ -100,6 +100,14 @@ if (builder.Configuration.GetValue("Database:AutoEnsureCreated", true))
             await db.Database.ExecuteSqlRawAsync(
                 """ALTER TABLE "CreditCards" ADD COLUMN IF NOT EXISTS "ArsTaxRatePct" numeric(6,3);""");
             await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "FixedExpenses" ADD COLUMN IF NOT EXISTS "StartYear" integer;""");
+            await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "FixedExpenses" ADD COLUMN IF NOT EXISTS "StartMonth" integer;""");
+            await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "FixedExpenses" ADD COLUMN IF NOT EXISTS "EndYear" integer;""");
+            await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "FixedExpenses" ADD COLUMN IF NOT EXISTS "EndMonth" integer;""");
+            await db.Database.ExecuteSqlRawAsync(
                 """
                 CREATE TABLE IF NOT EXISTS "CardStatementAdjustments" (
                     "Id" uuid NOT NULL PRIMARY KEY,

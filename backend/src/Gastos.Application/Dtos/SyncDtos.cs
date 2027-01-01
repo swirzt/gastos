@@ -180,7 +180,11 @@ public sealed record SyncFixedExpenseDto(
     bool Active,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
-    DateTime? DeletedAtUtc);
+    DateTime? DeletedAtUtc,
+    int? StartYear = null,
+    int? StartMonth = null,
+    int? EndYear = null,
+    int? EndMonth = null);
 
 public sealed record SyncFixedEntryDto(
     Guid Id,

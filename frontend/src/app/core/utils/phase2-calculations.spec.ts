@@ -14,9 +14,12 @@ import {
   computeCardStatement,
   computeMonthlyProjection,
   computeMonthlyVariationPercent,
+  formatFixedValidityLabel,
   getFixedChargeDatesInStatement,
   getStatementBillingWindow,
   getSuggestedFixedAmount,
+  isFixedExpenseInPeriod,
+  isFixedExpenseInYear,
   pesifyUsdMinorUnits,
   sortCardStatements,
   suggestFirstStatementMonth,
@@ -599,5 +602,163 @@ describe('phase2-calculations', () => {
 
     const sorted = sortCardStatements([stmtPaid, stmtEmpty, stmtPending]);
     expect(sorted.map((s) => s.card.id)).toEqual(['card-c', 'card-b', 'card-a']);
+  });
+
+  it('evaluates fixed expense validity windows (start/end) for monthly and annual expenses', () => {
+    const unbounded: FixedExpense = {
+      ...baseMeta,
+      id: 'f-unbounded',
+      name: 'Luz',
+      groupId: null,
+      frequency: 'monthly',
+      currency: 'ARS',
+      paymentMode: 'direct',
+      defaultCategoryId: null,
+      defaultOriginId: null,
+      creditCardId: null,
+      dueDay: 10,
+      defaultAmountMinorUnits: 2000000,
+      notes: null,
+      active: true,
+    };
+    expect(isFixedExpenseInPeriod(unbounded, 2020, 1)).toBe(true);
+    expect(isFixedExpenseInPeriod(unbounded, 2030, 12)).toBe(true);
+    expect(isFixedExpenseInYear(unbounded, 2025)).toBe(true);
+    expect(formatFixedValidityLabel(unbounded)).toBeNull();
+
+    const monthlyRange: FixedExpense = {
+      ...unbounded,
+      id: 'f-range',
+      startYear: 2026,
+      startMonth: 11,
+      endYear: 2027,
+      endMonth: 2,
+    };
+    expect(isFixedExpenseInPeriod(monthlyRange, 2026, 10)).toBe(false);
+    expect(isFixedExpenseInPeriod(monthlyRange, 2026, 11)).toBe(true);
+    expect(isFixedExpenseInPeriod(monthlyRange, 2026, 12)).toBe(true);
+    expect(isFixedExpenseInPeriod(monthlyRange, 2027, 1)).toBe(true);
+    expect(isFixedExpenseInPeriod(monthlyRange, 2027, 2)).toBe(true);
+    expect(isFixedExpenseInPeriod(monthlyRange, 2027, 3)).toBe(false);
+    expect(isFixedExpenseInYear(monthlyRange, 2025)).toBe(false);
+    expect(isFixedExpenseInYear(monthlyRange, 2026)).toBe(true);
+    expect(isFixedExpenseInYear(monthlyRange, 2027)).toBe(true);
+    expect(isFixedExpenseInYear(monthlyRange, 2028)).toBe(false);
+    expect(formatFixedValidityLabel(monthlyRange)).toBe('Nov 26 – Feb 27');
+
+    const startOnly: FixedExpense = {
+      ...unbounded,
+      id: 'f-start-only',
+      startYear: 2027,
+      startMonth: 3,
+      endYear: null,
+      endMonth: null,
+    };
+    expect(isFixedExpenseInPeriod(startOnly, 2027, 2)).toBe(false);
+    expect(isFixedExpenseInPeriod(startOnly, 2027, 3)).toBe(true);
+    expect(isFixedExpenseInPeriod(startOnly, 2029, 1)).toBe(true);
+    expect(formatFixedValidityLabel(startOnly)).toBe('Desde Mar 27');
+
+    const annualRange: FixedExpense = {
+      ...unbounded,
+      id: 'f-annual',
+      frequency: 'annual',
+      startYear: 2026,
+      startMonth: null,
+      endYear: 2028,
+      endMonth: null,
+    };
+    expect(isFixedExpenseInPeriod(annualRange, 2025, 0)).toBe(false);
+    expect(isFixedExpenseInPeriod(annualRange, 2026, 0)).toBe(true);
+    expect(isFixedExpenseInPeriod(annualRange, 2028, 0)).toBe(true);
+    expect(isFixedExpenseInPeriod(annualRange, 2029, 0)).toBe(false);
+    expect(formatFixedValidityLabel(annualRange)).toBe('2026 – 2028');
+  });
+
+  it('excludes credit-card fixed expenses outside their validity range in statements and projections, while honoring explicit entries and final-month deferrals', () => {
+    const promoSub: FixedExpense = {
+      ...baseMeta,
+      id: 'f-promo',
+      name: 'Promo Streaming',
+      groupId: null,
+      frequency: 'monthly',
+      currency: 'USD',
+      paymentMode: 'credit_card',
+      defaultCategoryId: null,
+      defaultOriginId: null,
+      creditCardId: cardBbva.id,
+      dueDay: 10,
+      defaultAmountMinorUnits: 1000, // US$ 10
+      startYear: 2027,
+      startMonth: 2,
+      endYear: 2027,
+      endMonth: 3,
+      notes: null,
+      active: true,
+    };
+
+    // Proyección Ene..Abr 2027: solo aplica en Feb y Mar 2027
+    const projection = computeMonthlyProjection(
+      [cardBbva],
+      2027,
+      1,
+      4,
+      [],
+      [],
+      [promoSub],
+      [],
+      1000,
+    );
+    expect(projection.map((r) => r.totalUsd)).toEqual([0, 1000, 1000, 0]);
+
+    // Si en Ene 2027 (antes del inicio) hay una entrada explícita ya cargada, no se oculta
+    const explicitJanEntry: FixedEntry = {
+      ...baseMeta,
+      id: 'fe-promo-jan',
+      fixedExpenseId: promoSub.id,
+      year: 2027,
+      month: 1,
+      status: 'paid',
+      amountMinorUnits: 1000,
+      linkedTransactionId: null,
+    };
+    const janStmt = computeCardStatement(
+      cardBbva,
+      2027,
+      1,
+      [],
+      [],
+      [promoSub],
+      [explicitJanEntry],
+      1000,
+    );
+    expect(janStmt.fixedItems.length).toBe(1);
+    expect(janStmt.paidUsd).toBe(1000);
+
+    // Si el último mes vigente (Mar 2027) fue diferido manualmente, en Abr 2027 se arrastra 1x (no 2x)
+    const deferredMarEntry: FixedEntry = {
+      ...baseMeta,
+      id: 'fe-promo-mar',
+      fixedExpenseId: promoSub.id,
+      year: 2027,
+      month: 3,
+      status: 'deferred',
+      amountMinorUnits: null,
+      linkedTransactionId: null,
+    };
+    const aprStmt = computeCardStatement(
+      cardBbva,
+      2027,
+      4,
+      [],
+      [],
+      [promoSub],
+      [deferredMarEntry],
+      1000,
+    );
+    expect(aprStmt.fixedItems.length).toBe(1);
+    expect(aprStmt.fixedItems[0].chargeCount).toBe(1);
+    expect(aprStmt.fixedItems[0].effectiveAmountMinorUnits).toBe(1000);
+    expect(aprStmt.pendingUsd).toBe(1000);
   });
 });

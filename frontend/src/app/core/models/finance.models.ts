@@ -211,6 +211,14 @@ export interface FixedExpense extends BaseEntity {
   creditCardId: string | null;
   dueDay: number | null;
   defaultAmountMinorUnits: number | null;
+  /** Año desde el cual aplica el gasto fijo (inclusivo). Null/undefined = sin límite inicial. */
+  startYear?: number | null;
+  /** Mes (1..12) desde el cual aplica para gastos mensuales. Null/undefined para anuales o sin límite. */
+  startMonth?: number | null;
+  /** Año hasta el cual aplica el gasto fijo (inclusivo). Null/undefined = sin fecha de fin. */
+  endYear?: number | null;
+  /** Mes (1..12) hasta el cual aplica para gastos mensuales. Null/undefined para anuales o sin fecha de fin. */
+  endMonth?: number | null;
   notes: string | null;
   active: boolean;
 }

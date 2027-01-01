@@ -16,9 +16,12 @@ import { PrivacyService } from '../../core/services/privacy.service';
 import {
   addMonths,
   computeMonthlyVariationPercent,
+  formatFixedValidityLabel,
   getDeferredFixedCarryoverMonths,
   getFixedChargeDatesInStatement,
   getSuggestedFixedAmount,
+  isFixedExpenseInPeriod,
+  isFixedExpenseInYear,
   pesifyUsdMinorUnits,
 } from '../../core/utils/phase2-calculations';
 import { AppIconComponent } from '../../shared/components/app-icon.component';
@@ -41,6 +44,7 @@ interface ChecklistRow {
   chargeCount: number;
   chargeDateLabels: string[];
   skippedByCardClosing: boolean;
+  validityLabel: string | null;
 }
 
 @Component({
@@ -206,6 +210,13 @@ interface ChecklistRow {
               + Crear primer gasto fijo
             </button>
           </div>
+        } @else if (checklistRows().length === 0) {
+          <div class="m3-card p-6 text-center space-y-2">
+            <p class="text-sm font-bold">Sin gastos fijos vigentes en {{ selectedMonthLabel() }}</p>
+            <p class="text-xs" style="color: var(--m3-on-surface-var)">
+              Tus gastos fijos tienen vigencia en otros períodos. Cambiá de mes o editá sus fechas desde la grilla 12m.
+            </p>
+          </div>
         } @else {
           <!-- Pendientes -->
           @if (pendingRows().length > 0) {
@@ -267,6 +278,9 @@ interface ChecklistRow {
                             · Cobro día {{ row.expense.dueDay }} (impacta {{ row.chargeDateLabels.join(' y ') }})
                           } @else if (row.expense.dueDay) {
                             · {{ row.expense.paymentMode === 'credit_card' ? 'Cobro' : 'Vence' }} día {{ row.expense.dueDay }}
+                          }
+                          @if (row.validityLabel) {
+                            · {{ row.validityLabel }}
                           }
                           @if (row.expense.notes) {
                             · {{ row.expense.notes }}
@@ -364,6 +378,9 @@ interface ChecklistRow {
                         </div>
                         <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
                           {{ row.group?.name ?? 'Sin grupo' }}
+                          @if (row.validityLabel) {
+                            · {{ row.validityLabel }}
+                          }
                           @if (row.variationPct !== null) {
                             · {{ formatVariation(row.variationPct) }} vs mes ant.
                           }
@@ -490,6 +507,10 @@ interface ChecklistRow {
             <span class="h-2.5 w-2.5 rounded-full" style="background: var(--m3-outline)"></span>
             N/A o sin cargar
           </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="font-bold">·</span>
+            Fuera de vigencia
+          </span>
           <span>· Tocá cualquier celda para actualizar estado/monto</span>
         </div>
 
@@ -571,9 +592,11 @@ interface ChecklistRow {
                             class="w-full rounded-lg px-1 py-1.5 text-[10px] font-bold tabular-nums border-0 cursor-pointer transition hover:opacity-80"
                             [style.background]="cellBg(cell.status)"
                             [style.color]="cellFg(cell.status)"
-                            [title]="row.expense.name + ' · ' + monthShortNames[cell.month - 1] + ' ' + selectedYear()"
+                            [title]="row.expense.name + ' · ' + monthShortNames[cell.month - 1] + ' ' + selectedYear() + (cell.status === 'outside' ? ' (fuera de vigencia)' : '')"
                           >
-                            @if (cell.status === 'na') {
+                            @if (cell.status === 'outside') {
+                              ·
+                            } @else if (cell.status === 'na') {
                               N/A
                             } @else if (cell.status === 'deferred') {
                               →
@@ -713,9 +736,17 @@ interface ChecklistRow {
                         {{ item.status === 'paid' ? 'Pagado' : item.status === 'na' ? 'N/A' : 'Pendiente' }}
                       </span>
                     </div>
-                    @if (item.expense.notes) {
+                    @if (item.validityLabel || item.expense.notes) {
                       <div class="text-[11px]" style="color: var(--m3-on-surface-var)">
-                        {{ item.expense.notes }}
+                        @if (item.validityLabel) {
+                          {{ item.validityLabel }}
+                        }
+                        @if (item.validityLabel && item.expense.notes) {
+                          ·
+                        }
+                        @if (item.expense.notes) {
+                          {{ item.expense.notes }}
+                        }
                       </div>
                     }
                   </button>
@@ -860,26 +891,30 @@ export class FixedComponent {
       const entry = currEntryMap.get(expense.id) ?? null;
       if (!expense.active && !entry) continue;
 
+      const inPeriod = isFixedExpenseInPeriod(expense, year, month);
+      const deferredCarry =
+        expense.paymentMode === 'credit_card'
+          ? getDeferredFixedCarryoverMonths(expense.id, year, month, allEntries)
+          : [];
+      if (!inPeriod && !entry && deferredCarry.length === 0) continue;
+
       const card =
         expense.paymentMode === 'credit_card' && expense.creditCardId
           ? (cardsMap.get(expense.creditCardId) ?? null)
           : null;
       const hasCardChargeDay =
         card != null && expense.dueDay != null && expense.dueDay >= 1 && expense.dueDay <= 31;
-      const chargesInWindow = hasCardChargeDay
-        ? getFixedChargeDatesInStatement(card!, year, month, expense.dueDay!)
-        : [];
-      const deferredCarry =
-        expense.paymentMode === 'credit_card'
-          ? getDeferredFixedCarryoverMonths(expense.id, year, month, allEntries)
+      const chargesInWindow =
+        inPeriod && hasCardChargeDay
+          ? getFixedChargeDatesInStatement(card!, year, month, expense.dueDay!)
           : [];
-      const baseChargeCount = hasCardChargeDay ? chargesInWindow.length : 1;
+      const baseChargeCount = inPeriod ? (hasCardChargeDay ? chargesInWindow.length : 1) : 0;
       const chargeCount = baseChargeCount + deferredCarry.length;
       const chargeDateLabels = [
         ...chargesInWindow.map((c) => c.shortLabel),
         ...deferredCarry.map((d) => `dif. ${formatShortMonthYear(d.year, d.month)}`),
       ];
-      const skippedByCardClosing = hasCardChargeDay && chargeCount === 0 && !entry;
+      const skippedByCardClosing = inPeriod && hasCardChargeDay && chargeCount === 0 && !entry;
 
       const status: FixedEntryStatus = skippedByCardClosing
         ? 'na'
@@ -912,6 +947,7 @@ export class FixedComponent {
         chargeCount,
         chargeDateLabels,
         skippedByCardClosing,
+        validityLabel: formatFixedValidityLabel(expense),
       });
     }
 
@@ -989,7 +1025,7 @@ export class FixedComponent {
       const hasAnyEntryInYear = Array.from({ length: 12 }, (_, idx) => idx + 1).some((m) =>
         entryByKey.has(`${exp.id}:${m}`),
       );
-      if (!exp.active && !hasAnyEntryInYear) continue;
+      if ((!exp.active || !isFixedExpenseInYear(exp, year)) && !hasAnyEntryInYear) continue;
 
       if (exp.groupId && groupsList.some((g) => g.id === exp.groupId)) {
         const list = groupedMap.get(exp.groupId) ?? [];
@@ -1008,9 +1044,12 @@ export class FixedComponent {
         const cells = Array.from({ length: 12 }, (_, idx) => {
           const month = idx + 1;
           const entry = entryByKey.get(`${expense.id}:${month}`) ?? null;
-          const status: FixedEntryStatus | 'empty' = entry
+          const inPeriod = isFixedExpenseInPeriod(expense, year, month);
+          const status: FixedEntryStatus | 'empty' | 'outside' = entry
             ? entry.status
-            : 'empty';
+            : inPeriod
+              ? 'empty'
+              : 'outside';
           const amt =
             entry?.status !== 'na' && entry?.status !== 'deferred'
               ? (entry?.amountMinorUnits ?? null)
@@ -1078,12 +1117,17 @@ export class FixedComponent {
 
     return this.store
       .activeFixedExpenses()
-      .filter((f) => f.frequency === 'annual' && (f.active || entries.has(f.id)))
+      .filter(
+        (f) =>
+          f.frequency === 'annual' &&
+          (entries.has(f.id) || (f.active && isFixedExpenseInPeriod(f, year, 0))),
+      )
       .map((expense) => {
         const entry = entries.get(expense.id) ?? null;
         return {
           expense,
           entry,
+          validityLabel: formatFixedValidityLabel(expense),
           status: (entry?.status ?? 'pending') as FixedEntryStatus,
           amountMinorUnits:
             entry?.status === 'na' || entry?.status === 'deferred'
@@ -1167,17 +1211,19 @@ export class FixedComponent {
     return pct > 0 ? 'var(--m3-negative-fg)' : 'var(--m3-positive-fg)';
   }
 
-  cellBg(status: FixedEntryStatus | 'empty'): string {
+  cellBg(status: FixedEntryStatus | 'empty' | 'outside'): string {
     if (status === 'paid') return 'var(--m3-positive-bg)';
     if (status === 'pending') return 'var(--m3-amber-bg)';
     if (status === 'deferred') return 'var(--m3-lavender-bg)';
+    if (status === 'outside') return 'transparent';
     return 'var(--m3-surface-low)';
   }
 
-  cellFg(status: FixedEntryStatus | 'empty'): string {
+  cellFg(status: FixedEntryStatus | 'empty' | 'outside'): string {
     if (status === 'paid') return 'var(--m3-positive-fg)';
     if (status === 'pending') return 'var(--m3-amber-fg)';
     if (status === 'deferred') return 'var(--m3-lavender-fg)';
+    if (status === 'outside') return 'var(--m3-outline)';
     return 'var(--m3-on-surface-var)';
   }
 

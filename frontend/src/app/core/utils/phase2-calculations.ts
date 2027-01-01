@@ -133,6 +133,93 @@ export function compareYearMonth(a: YearMonth, b: YearMonth): number {
   return a.month - b.month;
 }
 
+/**
+ * Determina si un gasto fijo aplica para un período `(year, month)` según su vigencia opcional
+ * `startYear/startMonth` ("desde", inclusivo) y `endYear/endMonth` ("hasta", inclusivo).
+ * - Para gastos mensuales (`month` 1..12): compara `(year, month)` contra `(startYear, startMonth ?? 1)`
+ *   y `(endYear, endMonth ?? 12)`.
+ * - Para gastos anuales (`frequency === 'annual'` o `month === 0`): compara `year` contra `startYear` y `endYear`.
+ */
+export function isFixedExpenseInPeriod(
+  fixed: Pick<FixedExpense, 'frequency' | 'startYear' | 'startMonth' | 'endYear' | 'endMonth'>,
+  year: number,
+  month: number,
+): boolean {
+  if (fixed.frequency === 'annual' || month === 0) {
+    if (fixed.startYear != null && year < fixed.startYear) return false;
+    if (fixed.endYear != null && year > fixed.endYear) return false;
+    return true;
+  }
+
+  const target: YearMonth = { year, month };
+  if (fixed.startYear != null) {
+    const start: YearMonth = {
+      year: fixed.startYear,
+      month:
+        fixed.startMonth != null && fixed.startMonth >= 1 && fixed.startMonth <= 12
+          ? fixed.startMonth
+          : 1,
+    };
+    if (compareYearMonth(target, start) < 0) return false;
+  }
+  if (fixed.endYear != null) {
+    const end: YearMonth = {
+      year: fixed.endYear,
+      month:
+        fixed.endMonth != null && fixed.endMonth >= 1 && fixed.endMonth <= 12
+          ? fixed.endMonth
+          : 12,
+    };
+    if (compareYearMonth(target, end) > 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Determina si un gasto fijo se superpone con al menos un mes de un año calendario.
+ */
+export function isFixedExpenseInYear(
+  fixed: Pick<FixedExpense, 'frequency' | 'startYear' | 'startMonth' | 'endYear' | 'endMonth'>,
+  year: number,
+): boolean {
+  if (fixed.startYear != null && year < fixed.startYear) return false;
+  if (fixed.endYear != null && year > fixed.endYear) return false;
+  return true;
+}
+
+/**
+ * Formatea una etiqueta corta de vigencia para mostrar en listas/subtítulos
+ * (ej. "Desde Ene 27", "Ene 27 – Jun 27", "Hasta Dic 27", "Desde 2027").
+ */
+export function formatFixedValidityLabel(
+  fixed: Pick<FixedExpense, 'frequency' | 'startYear' | 'startMonth' | 'endYear' | 'endMonth'>,
+): string | null {
+  const hasStart = fixed.startYear != null;
+  const hasEnd = fixed.endYear != null;
+  if (!hasStart && !hasEnd) return null;
+
+  if (fixed.frequency === 'annual') {
+    if (hasStart && hasEnd) {
+      return fixed.startYear === fixed.endYear
+        ? `Solo ${fixed.startYear}`
+        : `${fixed.startYear} – ${fixed.endYear}`;
+    }
+    if (hasStart) return `Desde ${fixed.startYear}`;
+    return `Hasta ${fixed.endYear}`;
+  }
+
+  const startLabel = hasStart
+    ? formatShortMonthYear(fixed.startYear!, fixed.startMonth ?? 1)
+    : null;
+  const endLabel = hasEnd ? formatShortMonthYear(fixed.endYear!, fixed.endMonth ?? 12) : null;
+
+  if (startLabel && endLabel) {
+    return startLabel === endLabel ? `Solo ${startLabel}` : `${startLabel} – ${endLabel}`;
+  }
+  if (startLabel) return `Desde ${startLabel}`;
+  return `Hasta ${endLabel}`;
+}
+
 export function getDaysInMonth(year: number, month1To12: number): number {
   return new Date(Date.UTC(year, month1To12, 0)).getUTCDate();
 }
@@ -443,19 +530,25 @@ export function computeCardStatement(
       // Si el fijo fue dado de baja y no tiene entrada registrada en este mes, no ensuciar el resumen.
       if (!fixed.active && !entry) continue;
 
-      const hasChargeDay = fixed.dueDay != null && fixed.dueDay >= 1 && fixed.dueDay <= 31;
-      const chargesInWindow = hasChargeDay
-        ? getFixedChargeDatesInStatement(card, year, month, fixed.dueDay!)
-        : [];
+      const inPeriod = isFixedExpenseInPeriod(fixed, year, month);
       const deferredCarry = getDeferredFixedCarryoverMonths(fixed.id, year, month, fixedEntries);
-      const baseChargeCount = hasChargeDay ? chargesInWindow.length : 1;
+
+      // Si el fijo no está vigente en este mes y no tiene entrada explícita ni arrastre diferido, omitir.
+      if (!inPeriod && !entry && deferredCarry.length === 0) continue;
+
+      const hasChargeDay = fixed.dueDay != null && fixed.dueDay >= 1 && fixed.dueDay <= 31;
+      const chargesInWindow =
+        inPeriod && hasChargeDay
+          ? getFixedChargeDatesInStatement(card, year, month, fixed.dueDay!)
+          : [];
+      const baseChargeCount = inPeriod ? (hasChargeDay ? chargesInWindow.length : 1) : 0;
       const chargeCount = baseChargeCount + deferredCarry.length;
       const chargeDateLabels = [
         ...chargesInWindow.map((c) => c.shortLabel),
         ...deferredCarry.map((d) => `dif. ${formatShortMonthYear(d.year, d.month)}`),
       ];
 
-      if (hasChargeDay && chargeCount === 0 && !entry) {
+      if (inPeriod && hasChargeDay && chargeCount === 0 && !entry) {
         let nextStatement = addMonths(year, month, 1);
         for (let offset = 1; offset <= 3; offset++) {
           const cand = addMonths(year, month, offset);

@@ -49,7 +49,9 @@ import {
   addMonths,
   buildInstallmentAmounts,
   computeCardStatement,
+  getDeferredFixedCarryoverMonths,
   getFixedChargeDatesInStatement,
+  isFixedExpenseInPeriod,
   pesifyUsdMinorUnits,
 } from '../utils/phase2-calculations';
 import { computeOwedToMeItems } from '../utils/phase3-calculations';
@@ -186,6 +188,10 @@ export interface SaveFixedExpenseInput {
   creditCardId?: string | null;
   dueDay?: number | null;
   defaultAmountMinorUnits?: number | null;
+  startYear?: number | null;
+  startMonth?: number | null;
+  endYear?: number | null;
+  endMonth?: number | null;
   notes?: string | null;
   active?: boolean;
 }
@@ -514,8 +520,9 @@ export class FinanceStoreService {
     const monthly = this.activeFixedExpenses().filter(
       (f) => f.frequency === 'monthly' && f.active,
     );
+    const allEntries = this.activeFixedEntries();
     const entryMap = new Map(
-      this.activeFixedEntries()
+      allEntries
         .filter((e) => e.year === year && e.month === month)
         .map((e) => [e.fixedExpenseId, e]),
     );
@@ -526,9 +533,19 @@ export class FinanceStoreService {
     for (const f of monthly) {
       const e = entryMap.get(f.id);
       if (e?.status === 'na' || e?.status === 'deferred') continue;
-      if (!e && f.paymentMode === 'credit_card' && f.creditCardId && f.dueDay != null) {
+      const inPeriod = isFixedExpenseInPeriod(f, year, month);
+      const deferredCarry =
+        f.paymentMode === 'credit_card'
+          ? getDeferredFixedCarryoverMonths(f.id, year, month, allEntries)
+          : [];
+      if (!e && !inPeriod && deferredCarry.length === 0) continue;
+      if (!e && inPeriod && f.paymentMode === 'credit_card' && f.creditCardId && f.dueDay != null) {
         const card = cardsMap.get(f.creditCardId);
-        if (card && getFixedChargeDatesInStatement(card, year, month, f.dueDay).length === 0) {
+        if (
+          card &&
+          getFixedChargeDatesInStatement(card, year, month, f.dueDay).length === 0 &&
+          deferredCarry.length === 0
+        ) {
           continue;
         }
       }
@@ -1720,6 +1737,33 @@ export class FinanceStoreService {
     const now = new Date().toISOString();
     const existing = input.id ? await db.fixedExpenses.get(input.id) : undefined;
 
+    const isAnnual = input.frequency === 'annual';
+    const rawStartYear =
+      input.startYear !== undefined ? input.startYear : (existing?.startYear ?? null);
+    const rawStartMonth =
+      input.startMonth !== undefined ? input.startMonth : (existing?.startMonth ?? null);
+    const rawEndYear =
+      input.endYear !== undefined ? input.endYear : (existing?.endYear ?? null);
+    const rawEndMonth =
+      input.endMonth !== undefined ? input.endMonth : (existing?.endMonth ?? null);
+
+    const startYear =
+      rawStartYear != null && rawStartYear >= 1900 && rawStartYear <= 2200
+        ? Math.floor(rawStartYear)
+        : null;
+    const startMonth =
+      !isAnnual && startYear != null && rawStartMonth != null && rawStartMonth >= 1 && rawStartMonth <= 12
+        ? Math.floor(rawStartMonth)
+        : null;
+    const endYear =
+      rawEndYear != null && rawEndYear >= 1900 && rawEndYear <= 2200
+        ? Math.floor(rawEndYear)
+        : null;
+    const endMonth =
+      !isAnnual && endYear != null && rawEndMonth != null && rawEndMonth >= 1 && rawEndMonth <= 12
+        ? Math.floor(rawEndMonth)
+        : null;
+
     const record: FixedExpense = {
       id: existing?.id ?? generateId(),
       userId: LOCAL_USER_ID,
@@ -1739,6 +1783,10 @@ export class FinanceStoreService {
         input.defaultAmountMinorUnits != null && input.defaultAmountMinorUnits > 0
           ? Math.round(input.defaultAmountMinorUnits)
           : null,
+      startYear,
+      startMonth,
+      endYear,
+      endMonth,
       notes: input.notes?.trim() || null,
       active: input.active ?? existing?.active ?? true,
       createdAtUtc: existing?.createdAtUtc ?? now,

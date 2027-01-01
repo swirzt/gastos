@@ -26,6 +26,12 @@ public class FixedExpense : AuditableEntity
     public CreditCard? CreditCard { get; set; }
     public int? DueDay { get; set; }
     public long? DefaultAmountMinorUnits { get; set; }
+    public int? StartYear { get; set; }
+    /// <summary>1..12 para mensuales, null para anuales o sin límite inicial.</summary>
+    public int? StartMonth { get; set; }
+    public int? EndYear { get; set; }
+    /// <summary>1..12 para mensuales, null para anuales o sin fecha de fin.</summary>
+    public int? EndMonth { get; set; }
     public string? Notes { get; set; }
     public bool Active { get; set; } = true;
 
